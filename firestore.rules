@@ -1,0 +1,155 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // -------------------------------------------------------------------------
+    // 0. GLOBAL SAFETY NET
+    // -------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. GLOBAL HELPERS
+    // -------------------------------------------------------------------------
+    function isSignedIn() { return request.auth != null; }
+    function isEmailVerified() { return request.auth.token.email_verified == true; }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    
+    function isValidId(id) { 
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    }
+
+    // Role checks
+    function getUserData(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return exists(userPath) ? get(userPath).data : null;
+    }
+
+    function isAdmin() { 
+      return isSignedIn() && (
+        request.auth.token.email == 'rrachidv4@gmail.com' || 
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      ); 
+    }
+
+    function isTeacher(uid) {
+      let data = getUserData(uid);
+      return data != null && data.role == 'teacher';
+    }
+
+    function isOwner(authorId) {
+      let data = getUserData(request.auth.uid);
+      return data != null && (data.docId == authorId || request.auth.uid == authorId);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. USERS COLLECTION
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.keys().hasAll(['name', 'role', 'createdAt']) &&
+               data.role in ['admin', 'teacher', 'student'];
+      }
+
+      // Read permissions
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      
+      // Write permissions
+      allow create: if isAdmin() || (isSignedIn() && request.auth.uid == userId && incoming().role == 'student');
+      allow delete: if isAdmin();
+      
+      allow update: if isAdmin() || (
+        isSignedIn() && (request.auth.uid == userId || isAdmin())
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. CLASSES COLLECTION
+    // -------------------------------------------------------------------------
+    match /classes/{classId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. LESSONS & EXAMS
+    // -------------------------------------------------------------------------
+    match /lessons/{lessonId} {
+      function isValidLesson(data) {
+        return data.keys().hasAll(['title', 'subject', 'teacherId', 'classId']) &&
+               data.title is string && data.title.size() <= 200 &&
+               (!data.keys().hasAll(['fileUrl']) || data.fileUrl is string) &&
+               (!data.keys().hasAll(['fileName']) || data.fileName is string) &&
+               (!data.keys().hasAll(['fileType']) || data.fileType is string);
+      }
+
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn() && isValidLesson(incoming());
+      allow update: if isSignedIn() && isValidLesson(incoming()) && (isAdmin() || isOwner(existing().teacherId));
+      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().teacherId));
+    }
+
+    match /exams/{examId} {
+      function isValidExam(data) {
+        return data.keys().hasAll(['title', 'subject', 'teacherId', 'classId', 'date', 'type']) &&
+               data.title is string && data.title.size() <= 200 &&
+               data.type in ['file', 'quiz'];
+      }
+
+      allow read: if isSignedIn();
+
+      allow create: if isSignedIn() && isValidExam(incoming());
+      allow update: if isSignedIn() && (isAdmin() || isOwner(existing().teacherId));
+      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().teacherId));
+    }
+
+    match /quiz_results/{resultId} {
+      function isValidResult(data) {
+        return data.keys().hasAll(['examId', 'studentId', 'score', 'totalQuestions', 'submittedAt']) &&
+               isOwner(data.studentId);
+      }
+      allow read: if isSignedIn(); // Teachers and students can see results
+      allow create: if isSignedIn() && isValidResult(incoming());
+      allow delete: if isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. ANNOUNCEMENTS
+    // -------------------------------------------------------------------------
+    match /announcements/{id} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && (isAdmin() || isTeacher(request.auth.uid));
+      allow update: if isSignedIn() && (isAdmin() || isOwner(existing().authorId));
+      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().authorId));
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. MESSAGES
+    // -------------------------------------------------------------------------
+    match /messages/{messageId} {
+      function isValidMessage(data) {
+        return data.keys().hasAll(['senderId', 'receiverId', 'content', 'createdAt']) &&
+               isOwner(data.senderId) &&
+               data.content is string && data.content.size() <= 5000 &&
+               (!data.keys().hasAll(['chatId']) || data.chatId is string) &&
+               (!data.keys().hasAll(['senderName']) || data.senderName is string) &&
+               (!data.keys().hasAll(['read']) || data.read is bool);
+      }
+
+      allow read: if isSignedIn() && (isOwner(resource.data.senderId) || isOwner(resource.data.receiverId) || isAdmin());
+      allow create: if isSignedIn() && (isValidMessage(incoming()) || isAdmin());
+      allow delete: if isSignedIn() && (isAdmin() || isOwner(resource.data.senderId) || isOwner(resource.data.receiverId));
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. SETTINGS
+    // -------------------------------------------------------------------------
+    match /settings/{id} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+  }
+}

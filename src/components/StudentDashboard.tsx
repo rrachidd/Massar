@@ -1,0 +1,249 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  BookOpen, FileText, Bell, MessageSquare, 
+  Download, Upload, CheckCircle2, ChevronLeft, Send
+} from 'lucide-react';
+import { db } from '../lib/firebase';
+import { 
+  collection, query, where, orderBy, onSnapshot, limit, getDocs
+} from 'firebase/firestore';
+
+export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurrentPage: (page: any) => void }) {
+  const [studentLessons, setStudentLessons] = useState<any[]>([]);
+  const [studentExams, setStudentExams] = useState<any[]>([]);
+  const [studentNews, setStudentNews] = useState<any[]>([]);
+  const [studentMessages, setStudentMessages] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!user.classId) return;
+
+    // Lessons
+    const qL = query(collection(db, 'lessons'), where('classId', '==', user.classId), orderBy('createdAt', 'desc'), limit(5));
+    const unsubL = onSnapshot(qL, (snap) => {
+      setStudentLessons(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    });
+
+    // Exams
+    const qE = query(collection(db, 'exams'), where('classId', '==', user.classId), orderBy('createdAt', 'desc'), limit(5));
+    const unsubE = onSnapshot(qE, (snap) => {
+      setStudentExams(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    });
+
+    // News (Announcements for their class or 'all')
+    const qN = query(collection(db, 'announcements'), where('classId', 'in', [user.classId, 'all']), orderBy('createdAt', 'desc'), limit(5));
+    const unsubN = onSnapshot(qN, (snap) => {
+      setStudentNews(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    });
+
+    // Messages (Received)
+    const qM = query(collection(db, 'messages'), where('receiverId', '==', user.id), orderBy('createdAt', 'desc'));
+    const unsubM = onSnapshot(qM, (snap) => {
+      setStudentMessages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    });
+
+    return () => {
+      unsubL();
+      unsubE();
+      unsubN();
+      unsubM();
+    };
+  }, [user.classId]);
+
+  const stats = [
+    { label: 'دروسي', value: `${studentLessons.length} درس`, icon: <BookOpen />, color: 'bg-emerald-50 text-emerald-600' },
+    { label: 'الامتحانات', value: `${studentExams.length} امتحان`, icon: <FileText />, color: 'bg-orange-50 text-orange-600' },
+    { label: 'المستجدات', value: `${studentNews.length} إعلان`, icon: <Bell />, color: 'bg-blue-50 text-blue-600' },
+    { label: 'الرسائل', value: `${studentMessages.length} رسالة`, icon: <MessageSquare />, color: 'bg-indigo-50 text-indigo-600' },
+  ];
+
+  return (
+    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 text-right" dir="rtl">
+      <div className="bg-white p-8 rounded-[40px] border border-slate-100 card-shadow flex items-center justify-between">
+        <div className="flex items-center gap-6">
+           <div className="w-16 h-16 bg-emerald-600 text-white rounded-3xl flex items-center justify-center shadow-lg">
+              <CheckCircle2 size={32} />
+           </div>
+           <div>
+              <h1 className="text-2xl font-black text-slate-900">مرحبا بك، {user.name} 👋</h1>
+              <div className="flex items-center gap-4 mt-1">
+                <p className="text-slate-500 text-sm">أنت تتابع دراستك بالقسم: <span className="font-bold text-emerald-600">{user.className || 'غير محدد'}</span></p>
+                <div className="w-1 h-1 rounded-full bg-slate-300"></div>
+                <p className="text-xs text-slate-400">رقم مسار: {user.massarId}</p>
+              </div>
+           </div>
+        </div>
+      </div>
+
+      {/* Quick Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+        {stats.map((stat, i) => (
+          <div key={i} className="bg-white p-6 rounded-2xl card-shadow flex flex-col items-center text-center border border-slate-100">
+            <div className={`p-4 rounded-full mb-3 ${stat.color}`}>
+              {React.cloneElement(stat.icon as React.ReactElement, { size: 24 })}
+            </div>
+            <p className="text-slate-900 font-bold">{stat.label}</p>
+            <p className="text-slate-500 text-xs">{stat.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="lg:col-span-2 space-y-6">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-bold text-slate-800">آخر الدروس الملقاة</h3>
+            <button 
+              onClick={() => setCurrentPage('lessons')}
+              className="text-emerald-600 text-sm font-bold"
+            >
+              عرض جميع الدروس
+            </button>
+          </div>
+          <div className="space-y-4">
+            {studentLessons.map((lesson: any, i: number) => (
+              <div key={lesson.id} className="bg-white p-5 rounded-2xl border border-slate-100 flex items-center justify-between group hover:border-emerald-200 transition-all">
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 group-hover:bg-emerald-50 group-hover:text-emerald-600 transition-all">
+                    <BookOpen size={24} />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-sm">{lesson.title}</h4>
+                    <p className="text-xs text-slate-400 mt-1">{lesson.subject} • {lesson.createdAt ? new Date(lesson.createdAt).toLocaleDateString('ar-MA') : '---'}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                   {(lesson.fileUrl || lesson.pdfUrl) && (
+                     <a 
+                      href={lesson.fileUrl || lesson.pdfUrl} 
+                      target="_blank" 
+                      rel="noreferrer"
+                      className="px-4 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-100 hover:bg-emerald-600 hover:text-white transition-all"
+                     >
+                       تحميل / معاينة
+                     </a>
+                   )}
+                </div>
+              </div>
+            ))}
+            {studentLessons.length === 0 && (
+              <div className="text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-400 italic text-sm">
+                لا توجد دروس متاحة حالياً لقسمك
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between mt-8">
+            <h3 className="text-lg font-bold text-slate-800">الامتحانات المبرمجة</h3>
+            <button 
+              onClick={() => setCurrentPage('exams')}
+              className="text-emerald-600 text-sm font-bold"
+            >
+              عرض جميع الامتحانات
+            </button>
+          </div>
+          <div className="space-y-4">
+            {studentExams.map((exam: any, i: number) => (
+              <div key={exam.id} className="bg-white p-5 rounded-2xl border border-slate-100 flex items-center justify-between group hover:border-orange-200 transition-all">
+                <div className="flex items-center gap-4">
+                  <div className={`font-bold text-xs px-3 py-2 rounded-xl border ${
+                    exam.type === 'quiz' ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-orange-50 text-orange-600 border-orange-100'
+                  }`}>
+                    {exam.type === 'quiz' ? 'كويز (QCM)' : exam.date}
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-sm">{exam.title}</h4>
+                    <p className="text-xs text-slate-400">{exam.subject} {exam.type === 'quiz' ? '' : `• ${exam.date}`}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {exam.type === 'quiz' ? (
+                    <button 
+                      className="px-4 py-1.5 bg-amber-500 text-white rounded-lg text-xs font-bold hover:bg-amber-600 transition-all shadow-sm shadow-amber-500/10"
+                      onClick={() => setCurrentPage('exams')}
+                    >
+                      بدء الكويز
+                    </button>
+                  ) : (
+                    (exam.fileUrl || exam.pdfUrl) && (
+                      <a 
+                        href={exam.fileUrl || exam.pdfUrl} 
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-4 py-1.5 bg-slate-50 text-slate-700 rounded-lg text-xs font-bold hover:bg-orange-600 hover:text-white transition-all"
+                      >
+                        تحميل الامتحان
+                      </a>
+                    )
+                  )}
+                </div>
+              </div>
+            ))}
+            {studentExams.length === 0 && (
+              <div className="text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-400 italic text-sm">
+                لا توجد امتحانات مبرمجة حالياً
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          <h3 className="text-lg font-bold text-slate-800">آخر المستجدات</h3>
+          <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden card-shadow">
+            <div className="p-6 space-y-6">
+              {studentNews.map((item: any) => (
+                <NewsItem 
+                  key={item.id} 
+                  title={item.title} 
+                  time={item.createdAt ? new Date(item.createdAt).toLocaleDateString('ar-MA') : '---'} 
+                  color="bg-blue-50 text-blue-500" 
+                />
+              ))}
+              {studentNews.length === 0 && (
+                <div className="text-center py-6 text-slate-300 text-xs italic">لا توجد مستجدات</div>
+              )}
+            </div>
+            <button className="w-full py-4 bg-slate-50 text-emerald-600 font-bold text-xs border-t border-slate-50 hover:bg-slate-100 transition-all">عرض جميع المستجدات</button>
+          </div>
+
+          <h3 className="text-lg font-bold text-slate-800">آخر الرسائل</h3>
+          <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden card-shadow">
+            <div className="p-6 space-y-4">
+              {studentMessages.slice(0, 3).map((msg: any) => (
+                <div key={msg.id} className="flex items-center gap-4">
+                  <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-xs shrink-0">
+                    {msg.senderName?.charAt(0) || 'U'}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-bold text-slate-900 text-sm truncate">{msg.senderName || 'مستخدم'}</h4>
+                      <span className="text-[10px] text-slate-400 shrink-0">{msg.createdAt ? new Date(msg.createdAt.seconds * 1000).toLocaleDateString('ar-MA') : '---'}</span>
+                    </div>
+                    <p className="text-xs text-slate-500 truncate mt-1">{msg.content}</p>
+                  </div>
+                  {!msg.read && <div className="w-2 h-2 rounded-full bg-blue-500"></div>}
+                </div>
+              ))}
+              {studentMessages.length === 0 && (
+                <div className="text-center py-6 text-slate-300 text-xs italic">لا توجد رسائل</div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function NewsItem({ title, time, color }: any) {
+  return (
+    <div className="flex gap-4">
+      <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${color}`}>
+        <Bell size={18} />
+      </div>
+      <div>
+        <p className="text-[10px] text-slate-400 font-medium">{time}</p>
+        <h5 className="text-xs font-bold text-slate-900 leading-snug">{title}</h5>
+      </div>
+    </div>
+  );
+}

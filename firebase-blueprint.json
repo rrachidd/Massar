@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Represents a user in the system (Admin, Teacher, or Student)",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "firstName": { "type": "string" },
+        "lastName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "teacher", "student"] },
+        "massarId": { "type": "string", "description": "Unique identifier for students" },
+        "classId": { "type": "string" },
+        "assignedClasses": { "type": "array", "items": { "type": "string" } },
+        "subject": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "schoolYear": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "birthDate": { "type": "string" },
+        "birthPlace": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "role", "createdAt"]
+    },
+    "GlobalSettings": {
+      "title": "Global Settings",
+      "type": "object",
+      "properties": {
+        "academyRegion": { "type": "string" },
+        "directorate": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "schoolYear": { "type": "string" }
+      }
+    },
+    "Class": {
+      "title": "Class",
+      "description": "A school class or group",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "level": { "type": "string" }
+      },
+      "required": ["name"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "classId": { "type": "string" },
+        "contentUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subject", "teacherId", "classId"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "classId": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subject", "teacherId", "classId", "date"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "senderId": { "type": "string" },
+        "classId": { "type": "string", "description": "Optional: targeted class" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "content", "senderId", "createdAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "receiverId": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "receiverId", "content", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": "User", "description": "User profiles" },
+    "/classes/{classId}": { "schema": "Class", "description": "Classes managed by admin" },
+    "/lessons/{lessonId}": { "schema": "Lesson", "description": "Lessons shared by teachers" },
+    "/exams/{examId}": { "schema": "Exam", "description": "Exams scheduled by teachers" },
+    "/announcements/{announcementId}": { "schema": "Announcement", "description": "School news and class notifications" },
+    "/messages/{messageId}": { "schema": "Message", "description": "Private messages" },
+    "/settings/{settingId}": { "schema": "GlobalSettings", "description": "Global application configuration" }
+  }
+}

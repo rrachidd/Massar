@@ -1,0 +1,1127 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Users, UserPlus, BookOpen, GraduationCap, 
+  Settings, Save, Trash2, Key, Download, Plus, ChevronLeft,
+  Edit, X, Upload, Printer
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import * as XLSX from 'xlsx';
+import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
+import { collection, addDoc, getDocs, updateDoc, doc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
+import { printStudentList } from '../lib/printUtils';
+
+export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'students' | 'classes' | 'dashboard' | 'residency' }) {
+  const [activeTab, setActiveTab] = useState<'teachers' | 'students' | 'classes' | 'dashboard' | 'residency'>(initialTab || 'dashboard');
+  const [teachers, setTeachers] = useState<any[]>([]);
+  const [students, setStudents] = useState<any[]>([]);
+  const [classes, setClasses] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [importData, setImportData] = useState('');
+  const [editingTeacher, setEditingTeacher] = useState<any>(null);
+  const [editingStudent, setEditingStudent] = useState<any>(null);
+  const [classFilter, setClassFilter] = useState<string>('all');
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
+    fetchData();
+  }, [activeTab]);
+
+  const fetchData = async () => {
+    setLoading(true);
+    try {
+      // Always fetch classes to populate dropdowns and stats
+      const snapClasses = await getDocs(collection(db, 'classes'));
+      const fetchedClasses = snapClasses.docs.map(d => ({ id: d.id, ...d.data() }));
+      setClasses(fetchedClasses);
+
+      // If on dashboard, we need counts for all
+      if (activeTab === 'dashboard') {
+        const qT = query(collection(db, 'users'), where('role', '==', 'teacher'));
+        const snapT = await getDocs(qT);
+        setTeachers(snapT.docs.map(d => ({ id: d.id, ...d.data() })));
+
+        const qS = query(collection(db, 'users'), where('role', '==', 'student'));
+        const snapS = await getDocs(qS);
+        setStudents(snapS.docs.map(d => ({ id: d.id, ...d.data() })));
+      } else if (activeTab === 'teachers' || activeTab === 'classes') {
+        const q = query(collection(db, 'users'), where('role', '==', 'teacher'));
+        const snap = await getDocs(q);
+        setTeachers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      }
+      
+      if (activeTab === 'students' || activeTab === 'classes') {
+        const q = query(collection(db, 'users'), where('role', '==', 'student'));
+        const snap = await getDocs(q);
+        setStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      }
+      // No need for separate classes fetch as it's done at the top now
+    } catch (error) {
+      console.error("Fetch error:", error);
+    }
+    setLoading(false);
+  };
+
+  const handleAddTeacher = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const name = f.get('name') as string;
+    const email = f.get('email') as string;
+    const subject = f.get('subject') as string;
+
+    try {
+      if (editingTeacher) {
+        const assignedClasses = Array.from(f.getAll('assignedClasses')) as string[];
+        
+        await updateDoc(doc(db, 'users', editingTeacher.id), {
+          name,
+          email,
+          subject,
+          assignedClasses
+        });
+
+        setEditingTeacher(null);
+      } else {
+        const assignedClasses = Array.from(f.getAll('assignedClasses')) as string[];
+        await addDoc(collection(db, 'users'), {
+          name,
+          email,
+          subject,
+          role: 'teacher',
+          assignedClasses,
+          createdAt: new Date().toISOString()
+        });
+      }
+      fetchData();
+      (e.target as HTMLFormElement).reset();
+    } catch (error) {
+      alert("Error saving teacher");
+    }
+  };
+
+  const handleAddClass = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    try {
+      await addDoc(collection(db, 'classes'), {
+        name: f.get('name'),
+        teacherId: '',
+        teacherName: 'غير محدد'
+      });
+      fetchData();
+      (e.target as HTMLFormElement).reset();
+    } catch (error) {
+      alert("Error adding class");
+    }
+  };
+
+  const assignTeacherToClass = async (classId: string, teacherId: string) => {
+    try {
+      const teacher = teachers.find(t => t.id === teacherId);
+      if (teacher) {
+        const currentAssigned = teacher.assignedClasses || [];
+        if (!currentAssigned.includes(classId)) {
+          await updateDoc(doc(db, 'users', teacherId), {
+            assignedClasses: [...currentAssigned, classId]
+          });
+        }
+      }
+      fetchData();
+    } catch (error) {
+       alert("Error assigning");
+    }
+  };
+
+  const assignStudentToClass = async (studentId: string, classId: string, className: string) => {
+    try {
+      await updateDoc(doc(db, 'users', studentId), { classId, className });
+      fetchData();
+    } catch (error) {
+      alert("Error assigning student");
+    }
+  };
+
+  const handleAddOrEditStudent = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    const firstName = f.get('firstName') as string;
+    const lastName = f.get('lastName') as string;
+    const birthPlace = f.get('birthPlace') as string;
+    const name = `${lastName} ${firstName}`.trim();
+    const massarId = f.get('massarId') as string;
+    const gender = f.get('gender') as string;
+    const birthDate = f.get('birthDate') as string;
+    const classId = f.get('classId') as string;
+    const targetClass = classes.find(c => c.id === classId);
+    const className = targetClass ? targetClass.name : "";
+
+    try {
+      if (editingStudent?.id) {
+        await updateDoc(doc(db, 'users', editingStudent.id), {
+          name, firstName, lastName, birthPlace, massarId, gender, birthDate, classId, className
+        });
+      } else {
+        await addDoc(collection(db, 'users'), {
+          name, firstName, lastName, birthPlace, massarId, gender, birthDate, classId, className,
+          role: 'student',
+          createdAt: new Date().toISOString(),
+          tempPassword: Math.random().toString(36).slice(-8)
+        });
+      }
+      setEditingStudent(null);
+      fetchData();
+      (e.target as HTMLFormElement).reset();
+    } catch (e) {
+      console.error("Error saving student:", e);
+      alert("خطأ في الحفظ");
+    }
+  };
+
+  const handleDeleteAllStudents = async () => {
+    if (confirm("هل أنت متأكد من حذف جميع سجلات التلاميذ؟ لا يمكن التراجع عن هذه الخطوة.")) {
+      setLoading(true);
+      try {
+        const q = query(collection(db, 'users'), where('role', '==', 'student'));
+        const snap = await getDocs(q);
+        
+        if (snap.empty) {
+          alert("لا يوجد تلاميذ لحذفهم");
+          setLoading(false);
+          return;
+        }
+
+        // Use batches
+        let batch = writeBatch(db);
+        let count = 0;
+        
+        for (const docSnap of snap.docs) {
+          batch.delete(docSnap.ref);
+          count++;
+          if (count === 450) { // Stay safe under 500 limit
+            await batch.commit();
+            batch = writeBatch(db);
+            count = 0;
+          }
+        }
+        if (count > 0) await batch.commit();
+
+        setStudents([]);
+        alert("تم حذف جميع التلاميذ بنجاح");
+        await fetchData();
+      } catch (err) {
+        console.error("Delete All Error:", err);
+        alert("حدث خطأ أثناء محاولة الحذف الجماعي");
+      }
+      setLoading(false);
+    }
+  };
+
+  const handleImportStudents = async () => {
+    const lines = importData.split('\n').filter(l => l.trim());
+    setLoading(true);
+    
+    // Fetch existing students for lookup
+    const existingSnap = await getDocs(query(collection(db, 'users'), where('role', '==', 'student')));
+    const existingMap = new Map();
+    existingSnap.docs.forEach(d => {
+      const data = d.data();
+      if (data.massarId) existingMap.set(data.massarId, { id: d.id, ...data });
+    });
+
+    let count = 0;
+    for (const line of lines) {
+      const parts = line.split(/[،,]/).map(s => s.trim());
+      if (parts.length >= 2) {
+        const lastName = parts[0];
+        const firstName = parts[1];
+        const massarId = parts[2] || '';
+        const name = `${lastName} ${firstName}`.trim();
+        
+        const existing = existingMap.get(massarId);
+        const data = {
+          name,
+          firstName,
+          lastName,
+          massarId,
+          role: 'student',
+          updatedAt: new Date().toISOString(),
+          gender: 'ذكور' 
+        };
+
+        try {
+          if (existing && massarId) {
+            await updateDoc(doc(db, 'users', existing.id), data);
+          } else {
+            await addDoc(collection(db, 'users'), {
+              ...data,
+              createdAt: new Date().toISOString(),
+              tempPassword: Math.random().toString(36).slice(-8)
+            });
+          }
+          count++;
+        } catch (e) {
+          console.error("Import error line:", line, e);
+        }
+      }
+    }
+    setImportData('');
+    setShowImport(false);
+    fetchData();
+    alert(`تم استيراد/تحديث ${count} تلاميذ بنجاح`);
+    setLoading(false);
+  };
+
+  const handleExcelImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      setLoading(true);
+      try {
+        const bstr = evt.target?.result;
+        const wb = XLSX.read(bstr, { type: 'binary' });
+        
+        // Clear existing classes and reset teacher assignments using batches
+        const cleanUp = async () => {
+          try {
+            // NOTE: We no longer delete all students here to preserve passwords
+            
+            // Classes
+            let sC;
+            try {
+              sC = await getDocs(collection(db, 'classes'));
+            } catch (e) {
+              handleFirestoreError(e, OperationType.LIST, 'classes');
+              return;
+            }
+
+            let bC = writeBatch(db);
+            let cC = 0;
+            for (const dC of sC.docs) {
+              bC.delete(dC.ref);
+              cC++;
+              if (cC === 450) { 
+                try {
+                  await bC.commit();
+                } catch (e) {
+                  handleFirestoreError(e, OperationType.WRITE, 'classes-batch-delete');
+                }
+                bC = writeBatch(db); 
+                cC = 0; 
+              }
+            }
+            if (cC > 0) {
+              try {
+                await bC.commit();
+              } catch (e) {
+                handleFirestoreError(e, OperationType.WRITE, 'classes-batch-delete');
+              }
+            }
+
+            // Reset Teachers
+            const qT = query(collection(db, 'users'), where('role', '==', 'teacher'));
+            let sT;
+            try {
+              sT = await getDocs(qT);
+            } catch (e) {
+              handleFirestoreError(e, OperationType.LIST, 'users-teachers');
+              return;
+            }
+
+            let bT = writeBatch(db);
+            let cT = 0;
+            for (const dT of sT.docs) {
+              bT.update(dT.ref, { assignedClasses: [] });
+              cT++;
+              if (cT === 450) { 
+                try {
+                  await bT.commit();
+                } catch (e) {
+                  handleFirestoreError(e, OperationType.WRITE, 'teachers-batch-reset');
+                }
+                bT = writeBatch(db); 
+                cT = 0; 
+              }
+            }
+            if (cT > 0) {
+              try {
+                await bT.commit();
+              } catch (e) {
+                handleFirestoreError(e, OperationType.WRITE, 'teachers-batch-reset');
+              }
+            }
+          } catch (e) {
+             throw e;
+          }
+        };
+
+        await cleanUp();
+        
+        // Fetch existing students to preserve their passwords
+        const existingStudentsQuery = query(collection(db, 'users'), where('role', '==', 'student'));
+        const existingStudentsSnap = await getDocs(existingStudentsQuery);
+        const existingStudentsMap = new Map();
+        existingStudentsSnap.docs.forEach(doc => {
+          const data = doc.data();
+          if (data.massarId) existingStudentsMap.set(data.massarId, { id: doc.id, ...data });
+        });
+
+        // Use a local copy to track newly created classes during this import batch
+        let currentClasses: any[] = [];
+
+        // Loop through all sheets
+        for (const wsname of wb.SheetNames) {
+          const ws = wb.Sheets[wsname];
+          const fullData = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }) as any[][];
+
+          if (fullData.length < 11) continue;
+
+          // Get Class Name from C8 (Row 8, Column C -> index 7, 2)
+          let className = "";
+          if (fullData[7] && fullData[7][2]) {
+            className = fullData[7][2].toString().trim();
+          }
+
+          // Header row search (row 10 or 11/index 9 or 10)
+          const headers = fullData[9] || [];
+          let massarIdx = 1; 
+          let lastNameIdx = 2;   
+          let firstNameIdx = -1;
+          let nameIdx = 2;   
+          let genderIdx = 3; 
+          let birthIdx = 4;  
+          let birthPlaceIdx = -1;
+
+          headers.forEach((h, idx) => {
+            const val = h?.toString().trim();
+            if (val?.includes("مسار")) massarIdx = idx;
+            if (val?.includes("النسب")) lastNameIdx = idx;
+            if (val?.includes("الإسم") || (val?.includes("الاسم") && !val?.includes("كامل"))) firstNameIdx = idx;
+            if (val?.includes("الاسم الكامل")) nameIdx = idx;
+            if (val?.includes("الجنس") || val?.includes("النوع")) genderIdx = idx;
+            if (val?.includes("تاريخ") || val?.includes("الازدياد")) birthIdx = idx;
+            if (val?.includes("مكان") && val?.includes("الازدياد")) birthPlaceIdx = idx;
+          });
+          
+          // Row 11 is index 10
+          for (let i = 10; i < fullData.length; i++) {
+            const row = fullData[i];
+            if (!row || row.length < 2) continue;
+
+            const massarId = row[massarIdx]?.toString().trim();
+            const lastName = row[lastNameIdx]?.toString().trim();
+            const firstName = firstNameIdx !== -1 ? row[firstNameIdx]?.toString().trim() : "";
+            const name = row[nameIdx]?.toString().trim() || `${lastName} ${firstName}`.trim();
+            const gender = row[genderIdx]?.toString().trim();
+            const birthPlace = birthPlaceIdx !== -1 ? row[birthPlaceIdx]?.toString().trim() : "";
+            let birthDate = row[birthIdx];
+            
+            // Excel numeric date handling
+            if (typeof birthDate === 'number') {
+              const date = new Date(Math.round((birthDate - 25569) * 86400 * 1000));
+              birthDate = date.toLocaleDateString('ar-MA');
+            } else {
+              birthDate = birthDate?.toString().trim();
+            }
+
+            if (name && massarId && name !== 'الاسم' && massarId !== "") {
+              const targetClassName = className || wsname;
+              
+              // Ensure class exists in 'classes' collection
+              let existingClass = currentClasses.find(c => c.name === targetClassName);
+              let classId = existingClass?.id || "";
+
+              if (!existingClass) {
+                let newClassRef;
+                try {
+                  newClassRef = await addDoc(collection(db, 'classes'), {
+                    name: targetClassName,
+                    teacherId: '',
+                    teacherName: 'غير محدد'
+                  });
+                } catch (e) {
+                  handleFirestoreError(e, OperationType.WRITE, 'classes');
+                  return;
+                }
+                classId = newClassRef.id;
+                const newClass = { id: classId, name: targetClassName };
+                currentClasses.push(newClass);
+              }
+
+              const existingStudent = existingStudentsMap.get(massarId);
+              
+              const studentData = {
+                name,
+                firstName,
+                lastName,
+                massarId,
+                gender: gender || '',
+                birthDate: birthDate || '',
+                birthPlace: birthPlace || '',
+                className: targetClassName,
+                classId: classId,
+                role: 'student',
+                updatedAt: new Date().toISOString()
+              };
+
+              try {
+                if (existingStudent) {
+                  await updateDoc(doc(db, 'users', existingStudent.id), studentData);
+                } else {
+                  await addDoc(collection(db, 'users'), {
+                    ...studentData,
+                    createdAt: new Date().toISOString(),
+                    tempPassword: Math.random().toString(36).slice(-8)
+                  });
+                }
+              } catch (e) {
+                handleFirestoreError(e, OperationType.WRITE, existingStudent ? 'users-student-update' : 'users-student-create');
+              }
+            }
+          }
+        }
+        setClasses(currentClasses);
+        fetchData();
+        setShowImport(false);
+        alert("تم استيراد كافة البيانات بنجاح من جميع الأوراق");
+      } catch (err: any) {
+        console.error("Excel import error:", err);
+        try {
+          // If it's a JSON error from handleFirestoreError, parse it
+          const detail = JSON.parse(err.message);
+          alert(`خطأ في صلاحيات قاعدة البيانات أثناء الاستيراد: ${detail.operationType} على ${detail.path}`);
+        } catch (e) {
+          alert("خطأ في قراءة ملف الإكسيل أو صلاحيات قاعدة البيانات");
+        }
+      }
+      setLoading(false);
+    };
+    reader.readAsBinaryString(file);
+  };
+
+  const [pwdModal, setPwdModal] = useState<{ isOpen: boolean; userId: string; userName: string; currentPwd?: string }>({ 
+    isOpen: false, userId: '', userName: '' 
+  });
+
+  const handleSetPassword = async (pwd: string) => {
+    try {
+      await updateDoc(doc(db, 'users', pwdModal.userId), { initialPassword: pwd });
+      setPwdModal({ ...pwdModal, isOpen: false });
+      fetchData();
+    } catch (e) {
+      alert("خطأ في التعيين");
+    }
+  };
+
+  const generateRandomPwd = () => {
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let res = "";
+    for (let i = 0; i < 8; i++) res += chars.charAt(Math.floor(Math.random() * chars.length));
+    return res;
+  };
+
+  const handleDeleteClass = async (id: string) => {
+    if (confirm("هل أنت متأكد من حذف هذا القسم؟ سيتم إلغاء تعيينه من جميع التلاميذ المرتبطين به.")) {
+      setLoading(true);
+      try {
+        // 1. Delete the class document
+        await deleteDoc(doc(db, 'classes', id));
+        
+        // 2. Clear this class assignment from all students
+        const q = query(collection(db, 'users'), where('classId', '==', id));
+        const snap = await getDocs(q);
+        
+        if (!snap.empty) {
+          let batch = writeBatch(db);
+          let count = 0;
+          for (const docSnap of snap.docs) {
+            batch.update(docSnap.ref, { classId: '', className: 'غير محدد' });
+            count++;
+            if (count === 450) {
+              await batch.commit();
+              batch = writeBatch(db);
+              count = 0;
+            }
+          }
+          if (count > 0) await batch.commit();
+        }
+
+        // 3. Clear this class from teachers who were assigned to it
+        const qT = query(collection(db, 'users'), where('role', '==', 'teacher'));
+        const snapT = await getDocs(qT);
+        for (const teacherDoc of snapT.docs) {
+          const data = teacherDoc.data();
+          if (data.assignedClasses?.includes(id)) {
+            await updateDoc(teacherDoc.ref, {
+              assignedClasses: data.assignedClasses.filter((cid: string) => cid !== id)
+            });
+          }
+        }
+
+        await fetchData();
+        alert("تم حذف القسم وتحديث بيانات التلاميذ والأساتذة بنجاح");
+      } catch (e) {
+        console.error("Delete Class Error:", e);
+        alert("تعذر حذف القسم");
+      }
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteUser = async (id: string) => {
+    if (confirm("هل أنت متأكد من حذف هذا الحساب؟")) {
+      try {
+        await deleteDoc(doc(db, 'users', id));
+        fetchData();
+      } catch (e) {
+        alert("تعذر الحذف");
+      }
+    }
+  };
+
+  return (
+    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 text-right" dir="rtl">
+      {/* Password Management Modal */}
+      <AnimatePresence>
+        {pwdModal.isOpen && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-6 bg-slate-900/60 backdrop-blur-md">
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0 }} 
+              animate={{ scale: 1, opacity: 1 }} 
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="bg-white rounded-[40px] w-full max-w-md p-10 card-shadow shadow-2xl relative overflow-hidden"
+            >
+              <div className="absolute top-0 right-0 w-32 h-32 bg-blue-50 rounded-full -mr-16 -mt-16 opacity-50" />
+              
+              <h2 className="text-2xl font-black text-slate-900 mb-2 relative">إدارة كلمة المرور</h2>
+              <p className="text-sm text-slate-500 mb-8 relative font-medium">للأستاذ: <span className="text-blue-600 font-bold">{pwdModal.userName}</span></p>
+              
+              <div className="space-y-6 relative">
+                <div className="space-y-2 text-right">
+                  <label className="text-xs font-bold text-slate-400 mr-2">كلمة المرور الحالية/الجديدة</label>
+                  <div className="relative">
+                    <input 
+                      id="pwd-input"
+                      type="text" 
+                      defaultValue={pwdModal.currentPwd || ''} 
+                      className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-mono text-lg tracking-wider" 
+                    />
+                    <button 
+                      onClick={() => {
+                        const input = document.getElementById('pwd-input') as HTMLInputElement;
+                        if (input) input.value = generateRandomPwd();
+                      }}
+                      className="absolute left-2 top-2 p-2 bg-white text-blue-600 rounded-xl shadow-sm hover:bg-blue-50 transition-colors"
+                    >
+                      توليد تلقائي
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex gap-4">
+                  <button 
+                    onClick={() => setPwdModal({ ...pwdModal, isOpen: false })} 
+                    className="flex-1 py-4 font-bold text-slate-400 hover:text-slate-600"
+                  >
+                    إلغاء
+                  </button>
+                  <button 
+                    onClick={() => {
+                      const input = document.getElementById('pwd-input') as HTMLInputElement;
+                      if (input) handleSetPassword(input.value);
+                    }} 
+                    className="flex-1 py-4 bg-blue-600 text-white rounded-2xl font-bold shadow-xl shadow-blue-600/20"
+                  >
+                    حفظ التغييرات
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+      <div className="flex items-center justify-between mb-8">
+        <div>
+          <h1 className="text-3xl font-bold text-slate-800">
+            {activeTab === 'dashboard' ? 'لوحة القيادة' : activeTab === 'teachers' ? 'إدارة الأساتذة' : activeTab === 'students' ? 'إدارة التلاميذ' : 'إدارة الأقسام'}
+          </h1>
+          <p className="text-slate-500">
+            {activeTab === 'dashboard' ? 'نظرة عامة على إحصائيات المؤسسة' : activeTab === 'teachers' ? 'إدارة الطاقم التربوي وتعيين الحسابات' : activeTab === 'students' ? 'إدارة التلاميذ وتوزيعهم على الأقسام' : 'إدارة الأقسام وتعيين الأساتذة المشرفين'}
+          </p>
+        </div>
+        <div className="flex bg-white p-1 rounded-2xl card-shadow border border-slate-100">
+          <button onClick={() => setActiveTab('dashboard')} className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${activeTab === 'dashboard' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الرئيسية</button>
+          <button onClick={() => setActiveTab('teachers')} className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${activeTab === 'teachers' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الأساتذة</button>
+          <button onClick={() => setActiveTab('students')} className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${activeTab === 'students' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>التلاميذ</button>
+          <button onClick={() => setActiveTab('classes')} className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${activeTab === 'classes' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الأقسام</button>
+          <button onClick={() => setActiveTab('residency')} className={`px-6 py-2.5 rounded-xl text-sm font-bold transition-all ${activeTab === 'residency' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الإقامة</button>
+        </div>
+      </div>
+
+      {activeTab === 'dashboard' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="bg-white p-8 rounded-[40px] card-shadow border border-slate-100 group hover:border-blue-200 transition-all">
+            <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-3xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+              <Users size={32} />
+            </div>
+            <h3 className="text-slate-400 font-bold text-sm mb-1">إجمالي الأساتذة</h3>
+            <div className="text-5xl font-black text-slate-900">{teachers.length}</div>
+          </motion.div>
+
+          <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.1 }} className="bg-white p-8 rounded-[40px] card-shadow border border-slate-100 group hover:border-indigo-200 transition-all">
+            <div className="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-3xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+              <GraduationCap size={32} />
+            </div>
+            <h3 className="text-slate-400 font-bold text-sm mb-1">إجمالي التلاميذ</h3>
+            <div className="text-5xl font-black text-slate-900">{students.length}</div>
+          </motion.div>
+
+          <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.2 }} className="bg-white p-8 rounded-[40px] card-shadow border border-slate-100 group hover:border-emerald-200 transition-all">
+            <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-3xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+              <BookOpen size={32} />
+            </div>
+            <h3 className="text-slate-400 font-bold text-sm mb-1">إجمالي الأقسام</h3>
+            <div className="text-5xl font-black text-slate-900">{classes.length}</div>
+          </motion.div>
+        </div>
+      )}
+
+      {activeTab === 'teachers' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div className="lg:col-span-1">
+              <div className="bg-white p-6 rounded-[32px] card-shadow border border-slate-100">
+                <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <UserPlus className="text-blue-600" /> 
+                    {editingTeacher ? 'تعديل بيانات الأستاذ' : 'إضافة أستاذ جديد'}
+                  </div>
+                  {editingTeacher && (
+                    <button onClick={() => setEditingTeacher(null)} className="text-slate-400 hover:text-red-500">
+                      <X size={20} />
+                    </button>
+                  )}
+                </h3>
+                <form className="space-y-4" onSubmit={handleAddTeacher}>
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-400 mr-2">الاسم الكامل</label>
+                    <input name="name" required defaultValue={editingTeacher?.name || ''} key={editingTeacher?.id || 'new'} placeholder="اسم الأستاذ" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-400 mr-2">البريد الإلكتروني</label>
+                    <input name="email" type="email" required defaultValue={editingTeacher?.email || ''} key={editingTeacher?.id ? `email-${editingTeacher.id}` : 'email-new'} placeholder="البريد الإلكتروني" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-400 mr-2">المادة المدرسة</label>
+                    <input name="subject" required defaultValue={editingTeacher?.subject || ''} key={editingTeacher?.id ? `subject-${editingTeacher.id}` : 'subject-new'} placeholder="مثال: الرياضيات، اللغة العربية..." className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                  </div>
+                  
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2 bg-slate-50 p-4 rounded-2xl max-h-40 overflow-y-auto">
+                      {classes.map(c => (
+                        <label key={c.id} className="flex items-center gap-2 p-2 hover:bg-white rounded-xl transition-colors cursor-pointer">
+                          <input 
+                            type="checkbox" 
+                            name="assignedClasses" 
+                            value={c.id} 
+                            defaultChecked={editingTeacher?.assignedClasses?.includes(c.id)}
+                            className="rounded text-blue-600 focus:ring-blue-500"
+                          />
+                          <span className="text-xs font-bold text-slate-600">{c.name}</span>
+                        </label>
+                      ))}
+                      {classes.length === 0 && <p className="col-span-2 text-center text-slate-400 text-xs py-2">لا توجد أقسام بعد</p>}
+                    </div>
+                  </div>
+
+                  <button type="submit" className="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold shadow-lg shadow-blue-600/20">
+                    {editingTeacher ? 'حفظ التعديلات' : 'تأكيد الإضافة'}
+                  </button>
+                </form>
+              </div>
+            </div>
+           <div className="lg:col-span-2">
+              <div className="bg-white rounded-[32px] card-shadow border border-slate-100 overflow-hidden">
+                <table className="w-full text-right">
+                  <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase font-bold tracking-widest">
+                    <tr>
+                      <th className="px-6 py-4 text-right">الأستاذ</th>
+                      <th className="px-6 py-4 text-right">المادة</th>
+                      <th className="px-6 py-4 text-right">البريد الإلكتروني</th>
+                      <th className="px-6 py-4 text-right">كلمة المرور</th>
+                      <th className="px-6 py-4 text-center">الإجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {teachers.map(t => (
+                      <tr key={t.id} className="hover:bg-slate-50 transition-colors group">
+                        <td className="px-6 py-4">
+                          <div className="font-bold text-slate-900">{t.name}</div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {(t.assignedClasses || []).map((cid: string) => {
+                              const c = classes.find(c => c.id === cid);
+                              return c ? (
+                                <span key={cid} className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded text-[9px] font-black">
+                                  {c.name}
+                                </span>
+                              ) : null;
+                            })}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-100">
+                             {t.subject || 'غير محدد'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 text-sm text-slate-500">{t.email}</td>
+                        <td className="px-6 py-4">
+                          <button 
+                            onClick={() => setPwdModal({ isOpen: true, userId: t.id, userName: t.name, currentPwd: t.initialPassword })}
+                            className={`flex items-center gap-2 text-[10px] font-bold px-3 py-1.5 rounded-lg transition-all ${t.initialPassword ? 'bg-blue-50 text-blue-700' : 'text-slate-400 hover:text-blue-600 hover:bg-white'}`}
+                          >
+                            <Key size={14} /> 
+                            {t.initialPassword ? `محدد: ${t.initialPassword}` : 'منح كلمة مرور'}
+                          </button>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <div className="flex items-center justify-center gap-2">
+                            <button 
+                              onClick={() => setEditingTeacher(t)}
+                              className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
+                            >
+                              <Edit size={16} />
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteUser(t.id)}
+                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+           </div>
+        </div>
+      )}
+
+      {activeTab === 'classes' && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+           <div className="lg:col-span-1">
+              <div className="bg-white p-6 rounded-[32px] card-shadow border border-slate-100">
+                <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center gap-3">
+                  <BookOpen className="text-blue-600" /> إضافة قسم جديد
+                </h3>
+                <form className="space-y-4" onSubmit={handleAddClass}>
+                  <input name="name" required placeholder="اسم القسم (مثال: 3/3)" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                  <button type="submit" className="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold shadow-lg shadow-blue-600/20">تأكيد القسم</button>
+                </form>
+              </div>
+           </div>
+           <div className="lg:col-span-2">
+              <div className="bg-white rounded-[32px] card-shadow border border-slate-100 overflow-hidden">
+                <table className="w-full text-right">
+                  <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase font-bold tracking-widest">
+                    <tr>
+                      <th className="px-6 py-4 text-right">اسم القسم</th>
+                      <th className="px-6 py-4 text-right">عدد التلاميذ</th>
+                      <th className="px-6 py-4 text-right">الأساتذة والشركاء</th>
+                      <th className="px-6 py-4 text-center">إسناد أستاذ إضافي</th>
+                      <th className="px-6 py-4 text-center">حذف</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {classes.map(c => (
+                      <tr key={c.id} className="hover:bg-slate-50 transition-colors group">
+                        <td className="px-6 py-4 font-bold text-slate-900">{c.name}</td>
+                        <td className="px-6 py-4">
+                           <span className="bg-slate-100 text-slate-600 px-3 py-1 rounded-full text-xs font-bold">
+                              {students.filter(s => s.classId === c.id || s.className === c.name).length} تلميذ
+                           </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <div className="flex flex-wrap gap-2">
+                            {teachers.filter(t => t.assignedClasses?.includes(c.id)).map(teacher => (
+                              <div key={teacher.id} className="flex flex-col bg-slate-50 border border-slate-100 p-2 rounded-xl">
+                                <span className="text-[10px] font-bold text-slate-900 leading-tight">{teacher.name}</span>
+                                <span className="text-[9px] text-blue-600 font-medium">{teacher.subject || 'بدون مادة'}</span>
+                              </div>
+                            ))}
+                            {teachers.filter(t => t.assignedClasses?.includes(c.id)).length === 0 && (
+                              <span className="text-xs text-slate-400">لم يتم تعيين أساتذة بعد</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          <select 
+                            className="w-full bg-slate-50 border-none rounded-xl text-[10px] p-2"
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                assignTeacherToClass(c.id, e.target.value);
+                                e.target.value = "";
+                              }
+                            }}
+                            defaultValue=""
+                          >
+                             <option value="">+ إضافة أستاذ...</option>
+                             {teachers.filter(t => !t.assignedClasses?.includes(c.id)).map(t => (
+                               <option key={t.id} value={t.id}>{t.name} ({t.subject || 'بدون مادة'})</option>
+                             ))}
+                          </select>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <div className="flex items-center justify-center gap-2">
+                            <button 
+                              onClick={() => {
+                                const classStudents = students.filter(s => s.classId === c.id || s.className === c.name);
+                                printStudentList(classStudents, c.name);
+                              }}
+                              className="p-2 text-indigo-500 hover:bg-indigo-50 rounded-lg transition-colors border border-indigo-100"
+                              title="طباعة لائحة التلاميذ"
+                            >
+                              <Printer size={16} />
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteClass(c.id)}
+                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors border border-red-100"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+           </div>
+        </div>
+      )}
+
+      {activeTab === 'residency' && (
+        <div className="bg-white p-20 rounded-[40px] card-shadow border border-slate-100 text-center">
+          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="space-y-6">
+            <div className="w-24 h-24 bg-orange-50 text-orange-600 rounded-[32px] flex items-center justify-center mx-auto mb-6">
+              <Download size={48} />
+            </div>
+            <h2 className="text-2xl font-bold text-slate-800">إدارة الإقامة (قيد التطوير)</h2>
+            <p className="text-slate-500 max-w-md mx-auto">هذا القسم سيتيح لك إدارة غرف الإقامة وتوزيع التلاميذ عليها في النسخة القادمة.</p>
+          </motion.div>
+        </div>
+      )}
+
+      {activeTab === 'students' && (
+        <div className="space-y-6">
+           <div className="bg-white p-6 rounded-[32px] card-shadow border border-slate-100 flex flex-col md:flex-row items-center justify-between gap-6">
+              <div className="flex items-center gap-6 w-full md:w-auto">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-800">لائحة التلاميذ</h3>
+                  <p className="text-sm text-slate-400">إدارة التلاميذ وقسمهم</p>
+                </div>
+                
+                <div className="flex items-center gap-3 bg-slate-50 px-4 py-2 rounded-2xl">
+                  <span className="text-xs font-bold text-slate-400">تصفية بالقسم:</span>
+                  <select 
+                    value={classFilter} 
+                    onChange={(e) => setClassFilter(e.target.value)}
+                    className="bg-transparent border-none text-xs font-bold text-slate-700 focus:ring-0"
+                  >
+                    <option value="all">الكل</option>
+                    {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+              </div>
+
+               <div className="flex flex-wrap gap-3 w-full md:w-auto justify-end">
+                <button 
+                  onClick={() => setEditingStudent({ id: '', name: '', firstName: '', lastName: '', massarId: '', gender: 'ذكور', birthDate: '', birthPlace: '', classId: '', className: '' })}
+                  className="flex items-center gap-2 bg-slate-100 text-slate-700 px-5 py-3 rounded-2xl font-bold hover:bg-slate-200 transition-colors"
+                >
+                  <Plus size={18} /> إضافة يدوي
+                </button>
+                <button 
+                  onClick={() => {
+                    const filtered = students.filter(s => classFilter === 'all' || s.classId === classFilter);
+                    const classTitle = classFilter === 'all' ? 'جميع الأقسام' : classes.find(c => c.id === classFilter)?.name || 'القسم';
+                    printStudentList(filtered, classTitle);
+                  }}
+                  className="flex items-center gap-2 bg-indigo-50 text-indigo-700 px-5 py-3 rounded-2xl font-bold hover:bg-indigo-100 transition-colors"
+                >
+                  <Printer size={18} /> طباعة اللائحة
+                </button>
+                <div className="relative">
+                  <input 
+                    type="file" 
+                    accept=".xlsx, .xls" 
+                    onChange={handleExcelImport}
+                    className="absolute inset-0 opacity-0 cursor-pointer"
+                  />
+                  <button 
+                    className="flex items-center gap-2 bg-blue-600 text-white px-5 py-3 rounded-2xl font-bold shadow-lg shadow-blue-600/20"
+                  >
+                    <Upload size={18} /> استيراد Excel
+                  </button>
+                </div>
+                <button 
+                  onClick={handleDeleteAllStudents}
+                  className="flex items-center gap-2 bg-red-50 text-red-600 px-5 py-3 rounded-2xl font-bold hover:bg-red-100 transition-colors"
+                >
+                  <Trash2 size={18} /> حذف الكل
+                </button>
+              </div>
+           </div>
+           
+           {(showImport || editingStudent) && (
+             <div className="fixed inset-0 z-[60] flex items-center justify-center p-6 bg-slate-900/40 backdrop-blur-sm">
+                <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white rounded-[40px] w-full max-w-2xl p-10 card-shadow shadow-2xl max-h-[90vh] overflow-y-auto">
+                   {showImport ? (
+                     <>
+                       <div className="flex items-center justify-between mb-8" dir="rtl">
+                         <h2 className="text-2xl font-bold text-slate-900">استيراد لائحة التلاميذ</h2>
+                         <button onClick={() => setShowImport(false)} className="text-slate-400 hover:text-red-500 transition-colors"><X /></button>
+                       </div>
+                       <p className="text-xs text-slate-500 mb-6 font-bold text-right" dir="rtl">أدخل البيانات بتنسيق: النسب، الإسم، رقم مسار (كل تلميذ في سطر)</p>
+                       <textarea 
+                        value={importData}
+                        onChange={(e) => setImportData(e.target.value)}
+                        rows={8} 
+                        placeholder="أحمد، محمد، R123456789&#10;علي، سارة، K987654321" 
+                        className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-medium resize-none mb-6 text-right" 
+                        dir="rtl"
+                      />
+                       <div className="flex gap-4">
+                          <button onClick={() => setShowImport(false)} className="flex-1 py-4 font-bold text-slate-400">إلغاء</button>
+                          <button onClick={handleImportStudents} className="flex-1 py-4 bg-emerald-600 text-white rounded-2xl font-bold">بدء الاستيراد</button>
+                       </div>
+                     </>
+                   ) : (
+                     <>
+                        <div className="flex items-center justify-between mb-8" dir="rtl">
+                          <h2 className="text-2xl font-bold text-slate-900">{editingStudent.id ? 'تعديل بيانات تلميذ' : 'إضافة تلميذ جديد'}</h2>
+                          <button onClick={() => setEditingStudent(null)} className="text-slate-400 hover:text-red-500 transition-colors"><X /></button>
+                        </div>
+                        <form onSubmit={handleAddOrEditStudent} className="space-y-6 text-right" dir="rtl">
+                           <div className="grid grid-cols-2 gap-4">
+                              <div className="space-y-2">
+                                <label className="text-xs font-bold text-slate-400 mr-2">النسب</label>
+                                <input name="lastName" required defaultValue={editingStudent.lastName} placeholder="النسب" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                              </div>
+                              <div className="space-y-2">
+                                <label className="text-xs font-bold text-slate-400 mr-2">الإسم</label>
+                                <input name="firstName" required defaultValue={editingStudent.firstName} placeholder="الإسم" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                              </div>
+                              <div className="space-y-2">
+                                <label className="text-xs font-bold text-slate-400 mr-2">رقم مسار</label>
+                                <input name="massarId" required defaultValue={editingStudent.massarId} className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                              </div>
+                              <div className="space-y-2">
+                                <label className="text-xs font-bold text-slate-400 mr-2">النوع</label>
+                                <select name="gender" defaultValue={editingStudent.gender || 'ذكور'} className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+                                  <option value="ذكور">ذكر</option>
+                                  <option value="إناث">أنثى</option>
+                                </select>
+                              </div>
+                              <div className="space-y-2">
+                                <label className="text-xs font-bold text-slate-400 mr-2">تاريخ الازدياد</label>
+                                <input name="birthDate" defaultValue={editingStudent.birthDate} placeholder="12/05/2012" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                              </div>
+                              <div className="space-y-2">
+                                <label className="text-xs font-bold text-slate-400 mr-2">مكان الازدياد</label>
+                                <input name="birthPlace" defaultValue={editingStudent.birthPlace} placeholder="المدينة" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                              </div>
+                           </div>
+                           <div className="space-y-2">
+                              <label className="text-xs font-bold text-slate-400 mr-2">القسم</label>
+                              <select name="classId" defaultValue={editingStudent.classId} className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm">
+                                <option value="">غير محدد</option>
+                                {classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                              </select>
+                           </div>
+                           <button type="submit" className="w-full py-5 bg-blue-600 text-white rounded-[24px] font-bold shadow-xl shadow-blue-600/20">{editingStudent.id ? 'حفظ التعديلات' : 'إضافة التلميذ'}</button>
+                        </form>
+                     </>
+                   )}
+                </motion.div>
+             </div>
+           )}
+           
+           <div className="bg-white rounded-[32px] card-shadow border border-slate-100 overflow-hidden">
+                <table className="w-full text-right">
+                  <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase font-bold tracking-widest border-b border-slate-100">
+                    <tr>
+                      <th className="px-6 py-4 text-center">ر.ت</th>
+                      <th className="px-6 py-4 text-right">الرمز</th>
+                      <th className="px-6 py-4 text-right">النسب</th>
+                      <th className="px-6 py-4 text-right">الإسم</th>
+                      <th className="px-6 py-4 text-center">النوع</th>
+                      <th className="px-6 py-4 text-right">تاريخ الإزدياد</th>
+                      <th className="px-6 py-4 text-right">مكان الازدياد</th>
+                      <th className="px-6 py-4 text-center">القسم</th>
+                      <th className="px-6 py-4 text-center">كلمة المرور</th>
+                      <th className="px-6 py-4 text-center">الإجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {students
+                      .filter(s => classFilter === 'all' || s.classId === classFilter)
+                      .map((s, idx) => (
+                      <tr key={s.id} className="hover:bg-slate-50 transition-colors group">
+                        <td className="px-6 py-4 text-center font-bold text-slate-300">{idx + 1}</td>
+                        <td className="px-6 py-4 text-xs text-slate-500 font-mono">{s.massarId || '---'}</td>
+                        <td className="px-6 py-4 font-bold text-slate-900">{s.lastName || s.name?.split(' ')[0] || '---'}</td>
+                        <td className="px-6 py-4 font-bold text-slate-900">{s.firstName || s.name?.split(' ').slice(1).join(' ') || '---'}</td>
+                        <td className="px-6 py-4 text-center">
+                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${s.gender === 'إناث' || s.gender === 'أنثى' ? 'bg-pink-50 text-pink-600' : 'bg-blue-50 text-blue-600'}`}>
+                              {s.gender || '---'}
+                           </span>
+                        </td>
+                        <td className="px-6 py-4 text-xs text-slate-500 font-mono">{s.birthDate || '---'}</td>
+                        <td className="px-6 py-4 text-xs text-slate-500">{s.birthPlace || '---'}</td>
+                        <td className="px-6 py-4 text-center">
+                           <span className="text-xs bg-slate-100 px-3 py-1 rounded-full text-slate-600 font-bold whitespace-nowrap">
+                             {s.className || 'غير محدد'}
+                           </span>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <div className="px-4 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-[10px] font-bold border border-emerald-100">
+                             {s.tempPassword || '---'}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          <div className="flex items-center justify-center gap-2 translate-x-2 group-hover:translate-x-0 transition-transform">
+                            <button 
+                              onClick={() => setEditingStudent(s)}
+                              className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors border border-transparent hover:border-blue-100"
+                            >
+                              <Edit size={16} />
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteUser(s.id)}
+                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-100"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {students.length === 0 && (
+                      <tr><td colSpan={7} className="p-20 text-center text-slate-300 font-bold italic">لا يوجد تلاميذ حالياً</td></tr>
+                    )}
+                  </tbody>
+                </table>
+           </div>
+        </div>
+      )}
+    </div>
+  );
+}

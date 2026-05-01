@@ -1,0 +1,426 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect } from 'react';
+import { 
+  BookOpen, FileText, Bell, MessageSquare, 
+  Search, ChevronLeft, LayoutDashboard,
+  Users, BarChart3, Settings, LogOut, User as UserIcon
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Sidebar } from './components/Sidebar';
+import { TeacherDashboard } from './components/TeacherDashboard';
+import { StudentDashboard } from './components/StudentDashboard';
+import { AdminDashboard } from './components/AdminDashboard';
+import { LessonManager } from './components/LessonManager';
+import { ExamManager } from './components/ExamManager';
+import { NewsManager } from './components/NewsManager';
+import { MessagesManager } from './components/MessagesManager';
+import { TeacherStudentManager } from './components/TeacherStudentManager';
+import { SettingsManager } from './components/SettingsManager';
+import { User as UserType } from './types';
+
+// Types for navigation
+type Page = 
+  | 'dashboard' 
+  | 'lessons' 
+  | 'exams' 
+  | 'news' 
+  | 'messages' 
+  | 'students'
+  | 'stats'
+  | 'settings'
+  | 'teachers'
+  | 'students'
+  | 'classes'
+  | 'profile';
+
+import { 
+  signInWithPopup, 
+  GoogleAuthProvider,
+  signInAnonymously
+} from 'firebase/auth';
+import { auth, db } from './lib/firebase';
+import { doc, getDoc, setDoc, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
+
+export default function App() {
+  const [currentUser, setCurrentUser] = useState<UserType | null>(() => {
+    const saved = localStorage.getItem('currentUser');
+    return saved ? JSON.parse(saved) : null;
+  });
+  const [loading, setLoading] = useState(false);
+  
+  const [currentPage, setCurrentPage] = useState<Page>('dashboard');
+  const [globalSettings, setGlobalSettings] = useState<any>(null);
+
+  useEffect(() => {
+    const unsub = onSnapshot(doc(db, 'settings', 'global'), (snap) => {
+      if (snap.exists()) setGlobalSettings(snap.data());
+    });
+    return () => unsub();
+  }, []);
+
+  const [selectedLoginRole, setSelectedLoginRole] = useState<'teacher' | 'student' | 'admin' | null>(null);
+  
+  const handleLogin = async (role: 'teacher' | 'student' | 'admin', credentials: { username?: string, email?: string, password?: string }) => {
+    setLoading(true);
+    try {
+      let userFound: UserType | null = null;
+      
+      if (role === 'admin') {
+        const provider = new GoogleAuthProvider();
+        const result = await signInWithPopup(auth, provider);
+        const fbUser = result.user;
+        
+        // Search for user in Firestore by email
+        const usersRef = collection(db, 'users');
+        const q = query(usersRef, where('email', '==', fbUser.email));
+        const snap = await getDocs(q);
+        
+        if (snap.empty) {
+           if (fbUser.email === 'rrachidv4@gmail.com') {
+              const newUser = {
+                name: fbUser.displayName || 'المدير المسؤول',
+                email: fbUser.email,
+                role: 'admin',
+                createdAt: new Date().toISOString(),
+                avatar: fbUser.photoURL || ''
+              };
+              await setDoc(doc(db, 'users', fbUser.uid), newUser);
+              userFound = { id: fbUser.uid, ...newUser } as UserType;
+           } else {
+              await auth.signOut();
+              throw new Error("هذا البريد غير مسجل كمدير.");
+           }
+        } else {
+           const userData = snap.docs[0].data();
+           if (userData.role !== 'admin') {
+             await auth.signOut();
+             throw new Error("عذراً، هذا الحساب ليس له صلاحيات مدير.");
+           }
+           userFound = { id: fbUser.uid, ...userData } as UserType;
+        }
+      } else if (role === 'teacher') {
+        const usersRef = collection(db, 'users');
+        const email = credentials.email?.trim();
+        const password = credentials.password?.trim();
+        
+        const q = query(
+          usersRef, 
+          where('email', '==', email),
+          where('initialPassword', '==', password),
+          where('role', '==', 'teacher')
+        );
+        const snap = await getDocs(q);
+        
+        if (snap.empty) {
+          throw new Error("البريد الإلكتروني أو كلمة المرور غير صحيحة");
+        }
+        
+        const userData = snap.docs[0].data();
+        const docId = snap.docs[0].id;
+
+        try {
+          console.log("Attempting anonymous auth for teacher...");
+          const authResult = await signInAnonymously(auth);
+          console.log("Anonymous auth success, UID:", authResult.user.uid);
+          // Create/Update a pointer document with the UID as the ID
+          await setDoc(doc(db, 'users', authResult.user.uid), {
+            ...userData,
+            docId: docId, // Store the original document ID
+            linkedAt: new Date().toISOString()
+          });
+          console.log("User document linked to UID successfully.");
+        } catch (authErr) {
+          console.warn("Firebase Anonymous Auth restricted or failed:", authErr);
+        }
+        
+        userFound = { id: docId, ...userData } as UserType;
+      } else {
+        const usersRef = collection(db, 'users');
+        const massarId = credentials.username?.trim();
+        const password = credentials.password?.trim();
+        
+        // Try exact match first
+        let q = query(
+          usersRef, 
+          where('massarId', '==', massarId),
+          where('tempPassword', '==', password),
+          where('role', '==', 'student')
+        );
+        let snap = await getDocs(q);
+        
+        // If not found, try uppercase massarId (common case)
+        if (snap.empty && massarId) {
+          q = query(
+            usersRef, 
+            where('massarId', '==', massarId.toUpperCase()),
+            where('tempPassword', '==', password),
+            where('role', '==', 'student')
+          );
+          snap = await getDocs(q);
+        }
+
+        if (snap.empty) {
+          throw new Error("رقم مسار أو كلمة المرور غير صحيحة");
+        }
+        
+        const userData = snap.docs[0].data();
+        const docId = snap.docs[0].id;
+
+        try {
+          console.log("Attempting anonymous auth for student...");
+          const authResult = await signInAnonymously(auth);
+          console.log("Anonymous auth success (student), UID:", authResult.user.uid);
+          // Create/Update a pointer document with the UID as the ID
+          await setDoc(doc(db, 'users', authResult.user.uid), {
+            ...userData,
+            docId: docId,
+            linkedAt: new Date().toISOString()
+          });
+          console.log("Student document linked successfully.");
+        } catch (authErr) {
+          console.warn("Firebase Anonymous Auth restricted or failed:", authErr);
+        }
+        
+        userFound = { id: docId, ...userData } as UserType;
+      }
+
+      if (userFound) {
+        setCurrentUser(userFound);
+        localStorage.setItem('currentUser', JSON.stringify(userFound));
+        setCurrentPage('dashboard');
+        setSelectedLoginRole(null);
+      }
+    } catch (e: any) {
+      console.error("Login failed:", e);
+      alert(e.message || "خطأ في تسجيل الدخول. تأكد من البيانات وإعدادات النظام.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    localStorage.removeItem('currentUser');
+  };
+
+  if (!currentUser) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 bg-[radial-gradient(circle_at_top_left,_var(--tw-gradient-stops))] from-blue-100 via-slate-50 to-white">
+        <div className="max-w-md w-full text-center">
+          <AnimatePresence mode="wait">
+            {!selectedLoginRole ? (
+              <motion.div 
+                key="role-selection"
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, x: -100 }}
+              >
+                <div className="inline-flex items-center justify-center w-20 h-20 bg-blue-700 text-white rounded-3xl shadow-2xl mb-8">
+                  <BookOpen className="w-10 h-10" />
+                </div>
+                <h1 className="text-4xl font-bold text-slate-900 mb-4 font-display">منصة تواصل التعليمية</h1>
+                <p className="text-slate-500 mb-12">بوابتك الرقمية للتعلم والتميز الأكاديمي</p>
+                
+                <div className="space-y-4">
+                  <LoginBtn role="مدير" desc="إدارة الفريق الأكاديمي والبيانات" icon={<Settings />} onClick={() => setSelectedLoginRole('admin')} />
+                  <LoginBtn role="أستاذ" desc="إدارة الدروس، الامتحانات، والتواصل" icon={<UserIcon />} onClick={() => setSelectedLoginRole('teacher')} />
+                  <LoginBtn role="تلميذ" desc="الوصول للدروس، أداء الامتحانات" icon={<BookOpen />} onClick={() => setSelectedLoginRole('student')} />
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div 
+                key="login-form"
+                initial={{ opacity: 0, x: 100 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                className="bg-white p-10 rounded-[40px] card-shadow border border-slate-100 text-right"
+              >
+                <button 
+                  onClick={() => setSelectedLoginRole(null)}
+                  className="mb-8 text-slate-400 hover:text-blue-600 flex items-center gap-2 text-sm font-bold"
+                >
+                  <ChevronLeft className="rotate-180" size={18} /> العودة للرئيسية
+                </button>
+                
+                <h2 className="text-2xl font-black text-slate-900 mb-2">تسجيل دخول {selectedLoginRole === 'admin' ? 'المدير' : selectedLoginRole === 'teacher' ? 'الأستاذ' : 'التلميذ'}</h2>
+                <p className="text-sm text-slate-400 mb-8 font-medium">
+                  {selectedLoginRole === 'admin' 
+                    ? "يرجى الدخول باستخدام حساب Google المعتمد للمدير"
+                    : selectedLoginRole === 'teacher'
+                    ? "يرجى إدخال البريد الإلكتروني وكلمة المرور المسلمة لك" 
+                    : "يرجى إدخال البيانات المعتمدة للوصول لفضاء عملك"}
+                </p>
+                
+                {selectedLoginRole === 'admin' ? (
+                  <button 
+                    disabled={loading}
+                    onClick={() => handleLogin('admin', {})}
+                    className="w-full py-5 bg-white border-2 border-slate-100 rounded-2xl flex items-center justify-center gap-4 hover:bg-slate-50 transition-all font-bold text-slate-700 shadow-sm"
+                  >
+                    {loading ? (
+                       <div className="w-6 h-6 border-2 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <svg className="w-6 h-6" viewBox="0 0 48 48">
+                          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24s.92 7.54 2.56 10.78l7.97-6.19z" />
+                          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+                        </svg>
+                        الدخول عبر Google
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <form className="space-y-6" onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    handleLogin(selectedLoginRole, {
+                      email: f.get('email') as string,
+                      username: f.get('username') as string,
+                      password: f.get('password') as string
+                    });
+                  }}>
+                    {selectedLoginRole === 'student' ? (
+                      <div className="space-y-2">
+                        <label className="text-xs font-bold text-slate-500 mr-2">رقم مسار (اسم المستخدم)</label>
+                        <input required name="username" placeholder="R1234567..." className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                         <label className="text-xs font-bold text-slate-500 mr-2">البريد الإلكتروني</label>
+                         <input required type="email" name="email" placeholder="example@gmail.com" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
+                      </div>
+                    )}
+                    
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold text-slate-500 mr-2">كلمة المرور</label>
+                      <input required type="password" name="password" placeholder="••••••••" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
+                    </div>
+
+                    <button 
+                      disabled={loading}
+                      type="submit" 
+                      className="w-full py-5 bg-blue-700 text-white rounded-2xl font-bold font-display shadow-2xl shadow-blue-700/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
+                    >
+                      {loading ? 'جاري التحقق...' : 'دخول للمنصة'}
+                    </button>
+                  </form>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen">
+      <Sidebar 
+        user={currentUser} 
+        currentPage={currentPage} 
+        setCurrentPage={setCurrentPage} 
+        onLogout={handleLogout} 
+      />
+
+      <main className="flex-1 mr-64">
+        {/* Top Header */}
+        <header className="h-24 bg-white/80 backdrop-blur-md border-b border-slate-100 sticky top-0 z-40 px-10 flex items-center justify-between">
+           <div className="flex items-center gap-6">
+              <div className="w-12 h-12 bg-blue-700 text-white rounded-xl shadow-lg flex items-center justify-center shrink-0">
+                 <BookOpen size={24} />
+              </div>
+              <div className="text-right">
+                 <h2 className="text-xl font-extrabold text-blue-900 font-display">
+                    {globalSettings?.schoolName || 'تطبيق تواصل الأستاذ والتلاميذ'}
+                 </h2>
+                 <div className="flex items-center gap-3 mt-0.5">
+                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{globalSettings?.academyRegion || 'منصة تعليمية متكاملة'}</p>
+                    {globalSettings?.schoolYear && <p className="text-[10px] bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full font-bold">{globalSettings.schoolYear}</p>}
+                 </div>
+              </div>
+           </div>
+           
+           <div className="flex items-center gap-8">
+              <div className="flex items-center gap-6 text-slate-400">
+                 <HeaderStat icon={<MessageSquare size={20} />} label="رسائل" />
+                 <HeaderStat icon={<Bell size={20} />} label="مستجدات" />
+                 <HeaderStat icon={<FileText size={20} />} label="امتحانات" />
+                 <HeaderStat icon={<BookOpen size={20} />} label="دروس" />
+              </div>
+           </div>
+        </header>
+
+        <div className="p-10 max-w-7xl mx-auto">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={currentPage}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+            >
+              {currentPage === 'dashboard' && (
+                currentUser.role === 'admin' 
+                  ? <AdminDashboard initialTab="dashboard" /> 
+                  : currentUser.role === 'teacher'
+                    ? <TeacherDashboard user={currentUser} setCurrentPage={setCurrentPage} /> 
+                    : <StudentDashboard user={currentUser} setCurrentPage={setCurrentPage} />
+              )}
+              {(currentPage === 'teachers' || currentPage === 'classes' || (currentPage === 'students' && currentUser.role === 'admin')) && (
+                <AdminDashboard initialTab={currentPage === 'teachers' ? 'teachers' : currentPage === 'students' ? 'students' : 'classes'} />
+              )}
+              {currentPage === 'students' && currentUser.role === 'teacher' && (
+                <TeacherStudentManager user={currentUser} />
+              )}
+              {currentPage === 'lessons' && (
+                <LessonManager user={currentUser} />
+              )}
+              {currentPage === 'exams' && (
+                <ExamManager user={currentUser} />
+              )}
+              {currentPage === 'news' && (
+                <NewsManager user={currentUser} />
+              )}
+              {currentPage === 'messages' && (
+                <MessagesManager user={currentUser} />
+              )}
+              {currentPage === 'settings' && (
+                <SettingsManager user={currentUser} />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function LoginBtn({ role, desc, icon, onClick }: any) {
+  return (
+    <button onClick={onClick} className="w-full p-6 bg-white border border-slate-200 rounded-3xl flex items-center gap-6 hover:border-blue-600 transition-all text-right group card-shadow">
+       <div className="w-14 h-14 rounded-2xl bg-slate-50 text-slate-400 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-all shadow-inner">
+          {React.cloneElement(icon, { size: 28 })}
+       </div>
+       <div className="flex-1">
+          <h3 className="text-lg font-bold text-slate-900 leading-none mb-2">أنا {role}</h3>
+          <p className="text-xs text-slate-400 font-medium">{desc}</p>
+       </div>
+       <ChevronLeft className="text-slate-200 group-hover:text-blue-600 transition-all group-hover:-translate-x-2" />
+    </button>
+  );
+}
+
+function HeaderStat({ icon, label }: any) {
+  return (
+    <div className="flex flex-col items-center gap-1 cursor-pointer hover:text-blue-600 transition-colors">
+       {icon}
+       <span className="text-[10px] font-bold">{label}</span>
+    </div>
+  );
+}
