@@ -9,7 +9,7 @@ export interface Lesson {
   fileType?: string;
   classId?: string;
   teacherId?: string;
-  createdAt?: string;
+  createdAt?: any;
 }
 
 export interface QuizQuestion {
@@ -37,7 +37,7 @@ export interface Exam {
   submissions: Submission[];
   classId?: string;
   teacherId?: string;
-  createdAt?: string;
+  createdAt?: any;
 }
 
 export interface QuizResult {
@@ -45,10 +45,12 @@ export interface QuizResult {
   examId: string;
   studentId: string;
   studentName: string;
+  teacherId?: string;
+  classId?: string;
   score: number;
   totalQuestions: number;
   answers: number[];
-  submittedAt: string;
+  submittedAt: any;
 }
 
 export interface News {
@@ -58,7 +60,7 @@ export interface News {
   date: string;
   classId?: string;
   authorId?: string;
-  createdAt?: string;
+  createdAt?: any;
 }
 
 export interface Message {
@@ -85,6 +87,7 @@ export interface User {
   assignedClasses?: string[];
   initialPassword?: string;
   tempPassword?: string;
+  docId?: string;
 }
 
 export interface StudentProgress {

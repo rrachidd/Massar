@@ -22,25 +22,32 @@ service cloud.firestore {
 
     // Role checks
     function getUserData(uid) {
-      let userPath = /databases/$(database)/documents/users/$(uid);
-      return exists(userPath) ? get(userPath).data : null;
+      return get(/databases/$(database)/documents/users/$(uid)).data;
     }
 
     function isAdmin() { 
       return isSignedIn() && (
-        request.auth.token.email == 'rrachidv4@gmail.com' || 
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
-      ); 
+        request.auth.token.get('email', '').toLowerCase() == 'rrachidv4@gmail.com' || 
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         getUserData(request.auth.uid).get('role', '') == 'admin')
+      );
     }
 
     function isTeacher(uid) {
-      let data = getUserData(uid);
-      return data != null && data.role == 'teacher';
+      return isSignedIn() && (
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(uid)) && 
+         getUserData(uid).get('role', '') == 'teacher')
+      );
     }
 
-    function isOwner(authorId) {
-      let data = getUserData(request.auth.uid);
-      return data != null && (data.docId == authorId || request.auth.uid == authorId);
+    function isOwner(userId) {
+      return isSignedIn() && (
+        request.auth.uid == userId || 
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('docId', '') == userId)
+      );
     }
 
     // -------------------------------------------------------------------------
@@ -56,13 +63,9 @@ service cloud.firestore {
       allow get: if isSignedIn();
       allow list: if isSignedIn();
       
-      // Write permissions
-      allow create: if isAdmin() || (isSignedIn() && request.auth.uid == userId && incoming().role == 'student');
+      // Write permissions - Allow users to manage their own profile document
+      allow create, update: if isSignedIn() && (request.auth.uid == userId || isAdmin());
       allow delete: if isAdmin();
-      
-      allow update: if isAdmin() || (
-        isSignedIn() && (request.auth.uid == userId || isAdmin())
-      );
     }
 
     // -------------------------------------------------------------------------
@@ -79,40 +82,56 @@ service cloud.firestore {
     match /lessons/{lessonId} {
       function isValidLesson(data) {
         return data.keys().hasAll(['title', 'subject', 'teacherId', 'classId']) &&
-               data.title is string && data.title.size() <= 200 &&
+               data.title is string && data.title.size() <= 300 &&
+               data.subject is string && data.subject.size() <= 100 &&
+               isValidId(data.teacherId) &&
+               isOwner(data.teacherId) &&
+               (!data.keys().hasAll(['description']) || data.description is string) &&
                (!data.keys().hasAll(['fileUrl']) || data.fileUrl is string) &&
                (!data.keys().hasAll(['fileName']) || data.fileName is string) &&
-               (!data.keys().hasAll(['fileType']) || data.fileType is string);
+               (!data.keys().hasAll(['fileType']) || data.fileType is string) &&
+               (!data.keys().hasAll(['pdfUrl']) || data.pdfUrl is string) &&
+               (!data.keys().hasAll(['createdAt']) || data.createdAt == request.time);
       }
 
       allow read: if isSignedIn();
 
-      allow create: if isSignedIn() && isValidLesson(incoming());
-      allow update: if isSignedIn() && isValidLesson(incoming()) && (isAdmin() || isOwner(existing().teacherId));
-      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().teacherId));
+      allow create: if isSignedIn() && isEmailVerified() && isValidLesson(incoming()) && (isAdmin() || isTeacher(request.auth.uid));
+      allow update: if isSignedIn() && isEmailVerified() && (isAdmin() || isOwner(existing().get('teacherId', ''))) && isValidLesson(incoming());
+      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().get('teacherId', '')));
     }
 
     match /exams/{examId} {
       function isValidExam(data) {
         return data.keys().hasAll(['title', 'subject', 'teacherId', 'classId', 'date', 'type']) &&
-               data.title is string && data.title.size() <= 200 &&
-               data.type in ['file', 'quiz'];
+               data.title is string && data.title.size() <= 300 &&
+               data.subject is string && data.subject.size() <= 100 &&
+               isValidId(data.teacherId) &&
+               isOwner(data.teacherId) &&
+               data.type in ['file', 'quiz', 'ai_generated'] &&
+               (!data.keys().hasAll(['content']) || data.content is string) &&
+               (!data.keys().hasAll(['pdfUrl']) || data.pdfUrl is string) &&
+               (!data.keys().hasAll(['fileUrl']) || data.fileUrl is string) &&
+               (!data.keys().hasAll(['questions']) || data.questions is list) &&
+               (!data.keys().hasAll(['submissions']) || data.submissions is list) &&
+               (!data.keys().hasAll(['createdAt']) || data.createdAt == request.time) &&
+               (!data.keys().hasAll(['status']) || data.status is string);
       }
 
       allow read: if isSignedIn();
 
-      allow create: if isSignedIn() && isValidExam(incoming());
-      allow update: if isSignedIn() && (isAdmin() || isOwner(existing().teacherId));
-      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().teacherId));
+      allow create: if isSignedIn() && isEmailVerified() && isValidExam(incoming()) && (isAdmin() || isTeacher(request.auth.uid));
+      allow update: if isSignedIn() && isEmailVerified() && (isAdmin() || isOwner(existing().get('teacherId', ''))) && isValidExam(incoming());
+      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().get('teacherId', '')));
     }
 
     match /quiz_results/{resultId} {
       function isValidResult(data) {
         return data.keys().hasAll(['examId', 'studentId', 'score', 'totalQuestions', 'submittedAt']) &&
-               isOwner(data.studentId);
+               (request.auth.uid == data.studentId || isOwner(data.studentId));
       }
       allow read: if isSignedIn(); // Teachers and students can see results
-      allow create: if isSignedIn() && isValidResult(incoming());
+      allow create: if isSignedIn() && (isValidResult(incoming()) || isAdmin());
       allow delete: if isAdmin();
     }
 

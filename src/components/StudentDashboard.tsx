@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { 
   BookOpen, FileText, Bell, MessageSquare, 
-  Download, Upload, CheckCircle2, ChevronLeft, Send
+  Download, Upload, CheckCircle2, ChevronLeft, Send, Sparkles, Printer, X
 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
 import { db } from '../lib/firebase';
 import { 
   collection, query, where, orderBy, onSnapshot, limit, getDocs
@@ -14,6 +15,91 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
   const [studentNews, setStudentNews] = useState<any[]>([]);
   const [studentMessages, setStudentMessages] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [viewingLesson, setViewingLesson] = useState<any>(null);
+
+  const handlePrintPdf = (lesson: any) => {
+    if (!lesson?.content) return;
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+
+    const isRTLSubject = ['اللغة العربية', 'التربية الإسلامية', 'الاجتماعيات'].includes(lesson.subject);
+
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>${lesson.title}</title>
+          <style>
+            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+            body { 
+              font-family: 'Inter', sans-serif; 
+              padding: 40px; 
+              margin: 0;
+              color: #1e293b;
+            }
+            .paper {
+              max-width: 800px;
+              margin: 0 auto;
+            }
+            table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+            th, td { border: 1px solid #e2e8f0; padding: 12px; text-align: ${isRTLSubject ? 'right' : 'left'}; }
+            h1, h2, h3 { color: #0f172a; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px; }
+            .markdown-body { line-height: 1.8; font-size: 15px; }
+            @media print {
+              body { padding: 0px; }
+              @page { margin: 1.5cm; }
+            }
+          </style>
+        </head>
+        <body dir="${isRTLSubject ? 'rtl' : 'ltr'}">
+          <div class="paper markdown-body">
+            ${lesson.content}
+          </div>
+          <script>
+            window.onload = function() {
+              window.print();
+              setTimeout(() => window.close(), 750);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
+  const handleDownloadWord = (lesson: any) => {
+    if (!lesson?.content) return;
+    const isRTLSubject = ['اللغة العربية', 'التربية الإسلامية', 'الاجتماعيات'].includes(lesson.subject);
+    
+    const header = `
+      <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+      <head>
+        <meta charset='utf-8'>
+        <title>Export HTML to Word</title>
+        <style>
+          body { font-family: 'Arial', sans-serif; }
+          .rtl { direction: rtl; text-align: right; }
+          .ltr { direction: ltr; text-align: left; }
+        </style>
+      </head>
+      <body class="${isRTLSubject ? 'rtl' : 'ltr'}">
+    `;
+    const footer = "</body></html>";
+    const sourceHTML = header + lesson.content + footer;
+
+    const blob = new Blob(['\ufeff', sourceHTML], {
+      type: 'application/msword'
+    });
+    
+    const fileName = `درس-${lesson.title}.doc`;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     if (!user.classId) return;
@@ -112,6 +198,15 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
+                   {lesson.type === 'ai_generated' && (
+                     <button 
+                       onClick={() => setViewingLesson(lesson)}
+                       className="px-4 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg text-xs font-bold border border-indigo-100 hover:bg-indigo-600 hover:text-white transition-all flex items-center gap-1"
+                     >
+                       <Sparkles size={12} />
+                       <span>معاينة الدرس</span>
+                     </button>
+                   )}
                    {(lesson.fileUrl || lesson.pdfUrl) && (
                      <a 
                       href={lesson.fileUrl || lesson.pdfUrl} 
@@ -230,6 +325,46 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
           </div>
         </div>
       </div>
+
+      {/* AI Lesson Viewer */}
+      <AnimatePresence>
+        {viewingLesson && (
+          <div className="fixed inset-0 z-[110] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-6 text-right" dir="rtl">
+            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="bg-white rounded-[40px] w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
+                <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+                  <div className="flex items-center gap-4">
+                      <h2 className="text-xl font-bold text-slate-800">{viewingLesson.title}</h2>
+                      <div className="flex items-center gap-2 pr-4 border-r border-slate-100 mr-4">
+                        <button 
+                          onClick={() => handleDownloadWord(viewingLesson)}
+                          className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 transition-all shadow-sm"
+                        >
+                            <Download size={14} className="text-blue-600" />
+                            <span>تنزيل Word</span>
+                        </button>
+                        <button 
+                          onClick={() => handlePrintPdf(viewingLesson)}
+                          className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 transition-all shadow-sm"
+                        >
+                            <Printer size={14} className="text-slate-900" />
+                            <span>طباعة PDF</span>
+                        </button>
+                      </div>
+                  </div>
+                  <button onClick={() => setViewingLesson(null)} className="p-2 text-slate-400 hover:text-slate-600 font-bold flex items-center gap-1">
+                    <span>إغلاق</span>
+                    <X size={20} />
+                  </button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-12 bg-slate-50">
+                  <div className="bg-white min-h-full rounded-2xl p-12 shadow-sm border border-slate-100 markdown-body">
+                      <div dangerouslySetInnerHTML={{ __html: viewingLesson.content }} />
+                  </div>
+                </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

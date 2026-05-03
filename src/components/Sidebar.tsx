@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   LayoutDashboard, BookOpen, FileText, Bell, 
   MessageSquare, Users, BarChart3, Settings, LogOut, User,
-  GraduationCap
+  GraduationCap, Sparkles
 } from 'lucide-react';
 import { User as UserType } from '../types';
 
@@ -22,11 +22,13 @@ export function Sidebar({ user, currentPage, setCurrentPage, onLogout }: Sidebar
     { id: 'teachers', label: 'إدارة الأساتذة', icon: <Users /> },
     { id: 'students', label: 'إدارة التلاميذ', icon: <GraduationCap /> },
     { id: 'classes', label: 'إدارة الأقسام', icon: <BookOpen /> },
+    { id: 'admin-stats', label: 'الإحصائيات', icon: <BarChart3 /> },
     { id: 'settings', label: 'الإعدادات', icon: <Settings /> },
   ] : isTeacher ? [
     { id: 'dashboard', label: 'الرئيسية', icon: <LayoutDashboard /> },
     { id: 'lessons', label: 'الدروس', icon: <BookOpen /> },
     { id: 'exams', label: 'الامتحانات', icon: <FileText /> },
+    { id: 'ai-studio', label: 'توليد الإمتحانات', icon: <Sparkles className="text-yellow-400" /> },
     { id: 'news', label: 'المستجدات', icon: <Bell /> },
     { id: 'messages', label: 'الرسائل', icon: <MessageSquare /> },
     { id: 'students', label: 'التلاميذ', icon: <Users /> },
@@ -59,16 +61,22 @@ export function Sidebar({ user, currentPage, setCurrentPage, onLogout }: Sidebar
           <button
             key={item.id}
             onClick={() => setCurrentPage(item.id)}
-            className={`flex items-center gap-3 w-full p-3 rounded-xl transition-all font-medium text-sm
+            className={`flex items-center gap-3 w-full p-3 rounded-xl transition-all font-medium text-sm relative group
               ${currentPage === item.id 
                 ? 'bg-white/20 text-white shadow-sm' 
                 : 'text-white/70 hover:text-white hover:bg-white/10'}
+              ${item.id === 'ai-studio' ? 'border border-yellow-400/30 bg-yellow-400/5' : ''}
             `}
           >
             <span className={currentPage === item.id ? 'text-white' : 'text-white/60'}>
               {React.cloneElement(item.icon as React.ReactElement, { size: 18 })}
             </span>
             <span>{item.label}</span>
+            {item.id === 'ai-studio' && (
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 bg-yellow-400 text-slate-900 text-[8px] font-black rounded-lg shadow-lg group-hover:scale-110 transition-transform">
+                جديد
+              </span>
+            )}
           </button>
         ))}
       </nav>

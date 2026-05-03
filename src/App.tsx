@@ -20,6 +20,7 @@ import { NewsManager } from './components/NewsManager';
 import { MessagesManager } from './components/MessagesManager';
 import { TeacherStudentManager } from './components/TeacherStudentManager';
 import { SettingsManager } from './components/SettingsManager';
+import { AIExamGenerator } from './components/AIExamGenerator';
 import { User as UserType } from './types';
 
 // Types for navigation
@@ -32,6 +33,7 @@ type Page =
   | 'students'
   | 'stats'
   | 'settings'
+  | 'ai-studio'
   | 'teachers'
   | 'students'
   | 'classes'
@@ -40,7 +42,8 @@ type Page =
 import { 
   signInWithPopup, 
   GoogleAuthProvider,
-  signInAnonymously
+  signInAnonymously,
+  onAuthStateChanged
 } from 'firebase/auth';
 import { auth, db } from './lib/firebase';
 import { doc, getDoc, setDoc, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
@@ -50,17 +53,90 @@ export default function App() {
     const saved = localStorage.getItem('currentUser');
     return saved ? JSON.parse(saved) : null;
   });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true); // Start as loading to check session
   
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [globalSettings, setGlobalSettings] = useState<any>(null);
 
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'settings', 'global'), (snap) => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      console.log("Auth state changed:", user ? `UID: ${user.uid}` : "Logged out");
+      if (user) {
+        try {
+          // Check if user has a document at users/{user.uid}
+          const userDoc = await getDoc(doc(db, 'users', user.uid));
+          if (userDoc.exists()) {
+            const data = userDoc.data() as UserType;
+            const updatedUser = { ...data, id: data.docId || user.uid };
+            setCurrentUser(updatedUser);
+            localStorage.setItem('currentUser', JSON.stringify(updatedUser));
+          } else {
+            console.log("No user document found for UID, checking email...");
+            // Try to find if there's a document with this email
+            if (user.email) {
+              const q = query(collection(db, 'users'), where('email', '==', user.email));
+              const snap = await getDocs(q);
+              if (!snap.empty) {
+                const userData = snap.docs[0].data();
+                const docId = snap.docs[0].id;
+                // Link it!
+                await setDoc(doc(db, 'users', user.uid), {
+                  ...userData,
+                  docId: docId,
+                  linkedAt: new Date().toISOString()
+                });
+                const updatedUser = { id: docId, ...userData } as UserType;
+                setCurrentUser(updatedUser);
+                localStorage.setItem('currentUser', JSON.stringify(updatedUser));
+              } else if (user.email === 'rrachidv4@gmail.com') {
+                  const newUser = {
+                    name: user.displayName || 'المدير المسؤول',
+                    email: user.email,
+                    role: 'admin',
+                    createdAt: new Date().toISOString()
+                  };
+                  await setDoc(doc(db, 'users', user.uid), newUser);
+                  setCurrentUser({ id: user.uid, ...newUser } as UserType);
+              }
+            }
+          }
+        } catch (e) {
+          console.error("Session restoration failed:", e);
+        }
+      } else {
+        // If no firebase user, and we were logged in, maybe clean up?
+        // But for anonymous it might be tricky.
+        // For now, let local storage persist if they haven't explicitly logged out.
+      }
+      setLoading(false);
+    });
+
+    const unsubSettings = onSnapshot(doc(db, 'settings', 'global'), (snap) => {
       if (snap.exists()) setGlobalSettings(snap.data());
     });
-    return () => unsub();
+
+    return () => {
+      unsubscribe();
+      unsubSettings();
+    };
   }, []);
+
+  // Heartbeat to mark user as active
+  useEffect(() => {
+    if (!currentUser) return;
+    
+    const updateActive = () => {
+      const uid = auth.currentUser?.uid || currentUser.id;
+      if (uid) {
+        setDoc(doc(db, 'users', uid), { lastActive: new Date().toISOString() }, { merge: true })
+          .catch(e => console.warn("Presence update failed:", e));
+      }
+    };
+    
+    updateActive();
+    const interval = setInterval(updateActive, 120000); // Every 2 minutes
+    return () => clearInterval(interval);
+  }, [currentUser]);
 
   const [selectedLoginRole, setSelectedLoginRole] = useState<'teacher' | 'student' | 'admin' | null>(null);
   
@@ -348,10 +424,10 @@ export default function App() {
            
            <div className="flex items-center gap-8">
               <div className="flex items-center gap-6 text-slate-400">
-                 <HeaderStat icon={<MessageSquare size={20} />} label="رسائل" />
-                 <HeaderStat icon={<Bell size={20} />} label="مستجدات" />
-                 <HeaderStat icon={<FileText size={20} />} label="امتحانات" />
-                 <HeaderStat icon={<BookOpen size={20} />} label="دروس" />
+                 <HeaderStat icon={<MessageSquare size={20} />} label="رسائل" onClick={() => setCurrentPage('messages')} />
+                 <HeaderStat icon={<Bell size={20} />} label="مستجدات" onClick={() => setCurrentPage('news')} />
+                 <HeaderStat icon={<FileText size={20} />} label="امتحانات" onClick={() => setCurrentPage('exams')} />
+                 <HeaderStat icon={<BookOpen size={20} />} label="دروس" onClick={() => setCurrentPage('lessons')} />
               </div>
            </div>
         </header>
@@ -393,6 +469,9 @@ export default function App() {
               {currentPage === 'settings' && (
                 <SettingsManager user={currentUser} />
               )}
+              {currentPage === 'ai-studio' && (
+                <AIExamGenerator user={currentUser} embedded={true} />
+              )}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -416,9 +495,12 @@ function LoginBtn({ role, desc, icon, onClick }: any) {
   );
 }
 
-function HeaderStat({ icon, label }: any) {
+function HeaderStat({ icon, label, onClick }: any) {
   return (
-    <div className="flex flex-col items-center gap-1 cursor-pointer hover:text-blue-600 transition-colors">
+    <div 
+      onClick={onClick}
+      className="flex flex-col items-center gap-1 cursor-pointer hover:text-blue-600 transition-colors"
+    >
        {icon}
        <span className="text-[10px] font-bold">{label}</span>
     </div>
