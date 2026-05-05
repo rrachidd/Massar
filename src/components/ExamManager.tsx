@@ -50,12 +50,15 @@ export function ExamManager({ user }: any) {
     let q;
     const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'exams'), where('adminId', '==', user.uid || user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'exams'), where('adminId', '==', user.id), orderBy('createdAt', 'desc'));
     } else if (user.role === 'teacher') {
-      q = query(collection(db, 'exams'), where('adminId', '==', adminId), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'exams'), where('adminId', '==', adminId || ''), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
     } else {
-      if (!user.classId) return;
-      q = query(collection(db, 'exams'), where('adminId', '==', adminId), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
+      if (!user.classId) {
+        setLoading(false);
+        return;
+      }
+      q = query(collection(db, 'exams'), where('adminId', '==', adminId || ''), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
     }
 
     const unsubscribe = onSnapshot(q, (snap) => {
@@ -75,13 +78,14 @@ export function ExamManager({ user }: any) {
     let q;
     const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'quiz_results'), where('adminId', '==', user.uid || user.id), orderBy('submittedAt', 'desc'));
+      q = query(collection(db, 'quiz_results'), where('adminId', '==', user.id), orderBy('submittedAt', 'desc'));
     } else if (user.role === 'teacher') {
-      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId), where('teacherId', '==', user.id), orderBy('submittedAt', 'desc'));
+      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId || ''), where('teacherId', '==', user.id), orderBy('submittedAt', 'desc'));
     } else {
-      // Student: only see own results (using docId or UID as stored)
-      const sid = user.id || user.docId || auth.currentUser?.uid;
-      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId), where('studentId', '==', sid), orderBy('submittedAt', 'desc'));
+      // Student: only see own results
+      const sid = user.id || user.docId || '';
+      if (!sid) return;
+      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId || ''), where('studentId', '==', sid), orderBy('submittedAt', 'desc'));
     }
     
     const unsubscribe = onSnapshot(q, (snap) => {
@@ -600,13 +604,10 @@ export function ExamManager({ user }: any) {
                          </button>
                        )}
                        {user.role === 'student' && exam.type === 'quiz' && (
-                         <button 
-                           onClick={() => startQuiz(exam)}
-                           className="flex items-center gap-1 px-3 py-1 bg-amber-500 text-white rounded-lg text-xs font-bold hover:bg-amber-600"
-                         >
+                         <div className="flex items-center gap-1 px-3 py-1 bg-slate-50 text-slate-400 rounded-lg text-xs font-black border border-slate-100">
                             <ListTodo size={14} />
-                            <span>ابدأ الكويز</span>
-                         </button>
+                            <span>للمراجعة فقط</span>
+                         </div>
                        )}
                        {user.role !== 'student' && (
                           <div className="flex items-center gap-1">

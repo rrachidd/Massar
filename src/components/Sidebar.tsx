@@ -43,6 +43,7 @@ export function Sidebar({ user, currentPage, setCurrentPage, onLogout, isOpen, o
     { id: 'dashboard', label: 'الرئيسية', icon: <LayoutDashboard /> },
     { id: 'lessons', label: 'دروسي', icon: <BookOpen /> },
     { id: 'exams', label: 'الامتحانات', icon: <FileText /> },
+    { id: 'student-attendance', label: 'تتبع الغياب', icon: <Clock /> },
     { id: 'news', label: 'المستجدات', icon: <Bell /> },
     { id: 'messages', label: 'الرسائل', icon: <MessageSquare /> },
     { id: 'profile', label: 'ملفي الشخصي', icon: <User /> },
@@ -67,9 +68,14 @@ export function Sidebar({ user, currentPage, setCurrentPage, onLogout, isOpen, o
             <BookOpen className="text-white w-8 h-8" />
           </div>
           <h2 className="text-white font-bold text-lg text-center px-2">{user.name}</h2>
-          <p className="text-white/60 text-xs mt-1">
+          <p className="text-white/80 text-[10px] font-bold mt-1">
             {isAdmin ? 'مدير المؤسسة' : isTeacher ? (user.subject || 'أستاذ') : (user.className || 'تلميذ')}
           </p>
+          {!isAdmin && (
+            <p className="text-white/50 text-[8px] mt-0.5 opacity-80 uppercase tracking-tighter">
+              {user.role === 'student' ? user.massarId : user.username}
+            </p>
+          )}
         </div>
 
       <nav className="flex-1 px-4 py-4 space-y-1">

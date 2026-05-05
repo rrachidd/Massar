@@ -87,6 +87,7 @@ export interface User {
   adminId?: string;
   avatar?: string;
   massarId?: string;
+  username?: string;
   classId?: string;
   className?: string;
   subject?: string;

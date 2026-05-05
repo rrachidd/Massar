@@ -32,12 +32,15 @@ export function LessonManager({ user }: any) {
     let q;
     const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'lessons'), where('adminId', '==', user.uid || user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'lessons'), where('adminId', '==', user.id), orderBy('createdAt', 'desc'));
     } else if (user.role === 'teacher') {
-      q = query(collection(db, 'lessons'), where('adminId', '==', adminId), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'lessons'), where('adminId', '==', adminId || ''), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
     } else {
-      if (!user.classId) return;
-      q = query(collection(db, 'lessons'), where('adminId', '==', adminId), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
+      if (!user.classId) {
+        setLoading(false);
+        return;
+      }
+      q = query(collection(db, 'lessons'), where('adminId', '==', adminId || ''), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
     }
 
     const unsubscribe = onSnapshot(q, (snap) => {

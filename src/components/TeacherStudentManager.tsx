@@ -28,8 +28,9 @@ export function TeacherStudentManager({ user }: { user: any }) {
 
       // 2. Fetch classes details
       let myClasses: any[] = [];
-      if (currentAssignedClasses.length > 0) {
-        const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
+      const adminId = user.adminId;
+      if (currentAssignedClasses.length > 0 && adminId) {
+        const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', adminId)));
         myClasses = snapClasses.docs
           .map(d => ({ id: d.id, ...d.data() }))
           .filter(c => currentAssignedClasses.includes(c.id));

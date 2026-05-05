@@ -43,6 +43,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
     setLoading(true);
     const adminId = auth.currentUser?.uid;
     if (!adminId) {
+      console.warn("No adminId available yet for fetching data");
       setLoading(false);
       return;
     }
@@ -183,6 +184,9 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
   const handleAddClass = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (isSubmitting) return;
+    const adminId = auth.currentUser?.uid;
+    if (!adminId) return;
+    
     setIsSubmitting(true);
     const f = new FormData(e.currentTarget);
     try {
@@ -190,7 +194,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         name: f.get('name'),
         teacherId: '',
         teacherName: 'غير محدد',
-        adminId: auth.currentUser?.uid
+        adminId: adminId
       });
       await fetchData();
       (e.target as HTMLFormElement).reset();
@@ -376,16 +380,17 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         // Clear existing classes and reset teacher assignments using batches
         const cleanUp = async () => {
           try {
-            // NOTE: We no longer delete all students here to preserve passwords
-            
+            const adminIdSafe = auth.currentUser?.uid;
+            if (!adminIdSafe) return;
+
             // Classes
             let sC;
-            try {
-              sC = await getDocs(query(collection(db, 'classes'), where('adminId', '==', auth.currentUser?.uid)));
-            } catch (e) {
-              handleFirestoreError(e, OperationType.LIST, 'classes');
-              return;
-            }
+        try {
+          sC = await getDocs(query(collection(db, 'classes'), where('adminId', '==', adminIdSafe)));
+        } catch (e) {
+          handleFirestoreError(e, OperationType.LIST, 'classes');
+          return;
+        }
 
             let bC = writeBatch(db);
             let cC = 0;
@@ -641,6 +646,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         await fetchData();
       } else {
         // Delete the class logic
+        if (!id) return;
         await deleteDoc(doc(db, 'classes', id));
         
         // Clear this class assignment from all students

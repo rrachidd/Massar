@@ -23,6 +23,8 @@ import { SettingsManager } from './components/SettingsManager';
 import { AIExamGenerator } from './components/AIExamGenerator';
 import { LessonSummaries } from './components/LessonSummaries';
 import { AttendanceManager } from './components/AttendanceManager';
+import { StudentProfile } from './components/StudentProfile';
+import { StudentAttendance } from './components/StudentAttendance';
 import { User as UserType } from './types';
 
 // Types for navigation
@@ -40,7 +42,8 @@ type Page =
   | 'teachers'
   | 'students'
   | 'classes'
-  | 'profile';
+  | 'profile'
+  | 'student-attendance';
 
 import { 
   signInWithPopup, 
@@ -99,25 +102,34 @@ export default function App() {
             // This ensures isRole() works in firestore.rules
             const mirrorData: any = {
               isProfileLookup: true,
-              linkedId: updatedUser.id
+              linkedId: updatedUser.id,
+              lastUpdate: new Date().toISOString()
             };
             if (updatedUser.role) mirrorData.role = updatedUser.role;
 
             setDoc(doc(db, 'users', user.uid), mirrorData, { merge: true }).catch(() => {});
           } else {
-            console.log("No user document found for UID, automatically registering as admin...");
-            const newUser = {
-              name: user.displayName || 'مدير جديد',
-              email: user.email || '',
-              role: 'admin',
-              adminId: user.uid,
-              createdAt: new Date().toISOString(),
-              avatar: user.photoURL || ''
-            };
-            await setDoc(doc(db, 'users', user.uid), newUser);
-            const currentUserObj = { id: user.uid, ...newUser } as UserType;
-            setCurrentUser(currentUserObj);
-            localStorage.setItem('currentUser', JSON.stringify(currentUserObj));
+            // Check if this is a pseudo-user (emails like student-xxx or teacher-xxx)
+            const isPseudo = user.email?.endsWith('@pseudo.com');
+            
+            if (isPseudo) {
+              console.log("Pseudo-user detected, waiting for manual linking in handleLogin...");
+              // We don't auto-register pseudo-users as admin
+            } else {
+              console.log("No user document found for UID, automatically registering as admin...");
+              const newUser = {
+                name: user.displayName || 'مدير جديد',
+                email: user.email || '',
+                role: 'admin',
+                adminId: user.uid,
+                createdAt: new Date().toISOString(),
+                avatar: user.photoURL || ''
+              };
+              await setDoc(doc(db, 'users', user.uid), newUser);
+              const currentUserObj = { id: user.uid, ...newUser } as UserType;
+              setCurrentUser(currentUserObj);
+              localStorage.setItem('currentUser', JSON.stringify(currentUserObj));
+            }
           }
         } catch (e) {
           console.error("Session restoration failed:", e);
@@ -147,13 +159,24 @@ export default function App() {
 
   // Heartbeat to mark user as active
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || !auth.currentUser) return;
     
     const updateActive = () => {
-      const uid = auth.currentUser?.uid || currentUser.id;
+      const uid = auth.currentUser?.uid;
       if (uid) {
-        setDoc(doc(db, 'users', uid), { lastActive: new Date().toISOString() }, { merge: true })
-          .catch(e => console.warn("Presence update failed:", e));
+        // Try updating the mirror/auth document first as it's the most reliable for security rules
+        setDoc(doc(db, 'users', uid), { 
+          lastActive: new Date().toISOString(),
+          lastRole: currentUser.role
+        }, { merge: true })
+          .catch(e => console.log("Presence update mirror failed (ignore if expected):", e));
+        
+        // Also try updating the profile document if it's different and we are linked
+        if (currentUser.id && currentUser.id !== uid) {
+          updateDoc(doc(db, 'users', currentUser.id), { 
+            lastActive: new Date().toISOString() 
+          }).catch(() => {}); // This might fail if rules aren't synced yet, ignore
+        }
       }
     };
     
@@ -174,9 +197,12 @@ export default function App() {
         const result = await signInWithPopup(auth, provider);
         const fbUser = result.user;
         
+        const email = fbUser.email;
+        if (!email) throw new Error("لم يتم العثور على بريد إلكتروني في حساب Google");
+        
         // Search for user in Firestore by email
         const usersRef = collection(db, 'users');
-        const q = query(usersRef, where('email', '==', fbUser.email));
+        const q = query(usersRef, where('email', '==', email));
         const snap = await getDocs(q);
         
         if (snap.empty) {
@@ -193,7 +219,7 @@ export default function App() {
         } else {
            const userData = snap.docs[0].data();
            // Allow system admin even if role in DB is different (to prevent lockout)
-           const isSystemEmail = fbUser.email === 'rrachidv4@gmail.com';
+           const isSystemEmail = fbUser.email && ['rrachidv4@gmail.com', 'moulayidrisselazhar@gmail.com'].includes(fbUser.email);
            if (userData.role !== 'admin' && !isSystemEmail) {
              await auth.signOut();
              throw new Error("عذراً، هذا الحساب ليس له صلاحيات مدير.");
@@ -230,7 +256,7 @@ export default function App() {
             throw new Error("كلمة المرور غير صحيحة");
           }
 
-          email = `teacher-${tempUserFound.id}@pseudo.com`;
+          email = `teacher-${tempUserFound.id.toLowerCase()}@pseudo.com`;
         } else {
           const massarId = (credentials.username?.trim() || '').toUpperCase();
           const providedPassword = credentials.password?.trim() || '';
@@ -255,7 +281,7 @@ export default function App() {
             throw new Error("كلمة المرور غير صحيحة");
           }
 
-          email = `student-${tempUserFound.id}@pseudo.com`;
+          email = `student-${tempUserFound.id.toLowerCase()}@pseudo.com`;
         }
 
         // Now authenticate with Firebase Auth using a STABLE internal password
@@ -285,19 +311,29 @@ export default function App() {
           }
         }
 
-        if (fbUser) {
-          try {
-            // Update the original user document with the authUid to link them
-            await updateDoc(doc(db, 'users', tempUserFound.id), {
-              authUid: fbUser.uid,
-              linkedAt: new Date().toISOString()
-            });
-          } catch (e) {
-            handleFirestoreError(e, OperationType.WRITE, `users/${tempUserFound.id}`);
-            throw e;
+          if (fbUser) {
+            try {
+              // 1. Update the original profile user document with the authUid to link them
+              await updateDoc(doc(db, 'users', tempUserFound.id), {
+                authUid: fbUser.uid,
+                linkedAt: new Date().toISOString()
+              });
+
+              // 2. Create/Update the mirror document (Auth UID -> Profile ID) 
+              // for immediate security rules authorization
+              await setDoc(doc(db, 'users', fbUser.uid), {
+                role: tempUserFound.role,
+                linkedId: tempUserFound.id,
+                isProfileLookup: true,
+                lastUpdate: new Date().toISOString()
+              }, { merge: true });
+
+            } catch (e) {
+              handleFirestoreError(e, OperationType.WRITE, `users/${tempUserFound.id}`);
+              throw e;
+            }
+            userFound = { ...tempUserFound, authUid: fbUser.uid };
           }
-          userFound = { ...tempUserFound, authUid: fbUser.uid };
-        }
       }
 
       if (userFound) {
@@ -345,9 +381,9 @@ export default function App() {
                 <p className="text-slate-500 mb-12">بوابتك الرقمية للتعلم والتميز الأكاديمي</p>
                 
                 <div className="space-y-4">
-                  <LoginBtn role="مدير" desc="إدارة الفريق الأكاديمي والبيانات" icon={<Settings />} onClick={() => setSelectedLoginRole('admin')} />
-                  <LoginBtn role="أستاذ" desc="إدارة الدروس، الامتحانات، والتواصل" icon={<UserIcon />} onClick={() => setSelectedLoginRole('teacher')} />
-                  <LoginBtn role="تلميذ" desc="الوصول للدروس، أداء الامتحانات" icon={<BookOpen />} onClick={() => setSelectedLoginRole('student')} />
+                  <LoginBtn role="المدير" desc="إدارة الفريق الأكاديمي والبيانات" icon={<Settings />} onClick={() => setSelectedLoginRole('admin')} />
+                  <LoginBtn role="الأستاذ" desc="إدارة الدروس، الامتحانات، والتواصل" icon={<UserIcon />} onClick={() => setSelectedLoginRole('teacher')} />
+                  <LoginBtn role="التلميذ" desc="الوصول للمستجدات، الدروس والامتحانات" icon={<BookOpen />} onClick={() => setSelectedLoginRole('student')} />
                 </div>
               </motion.div>
             ) : (
@@ -514,7 +550,7 @@ export default function App() {
                   ? <AdminDashboard initialTab="dashboard" /> 
                   : currentUser.role === 'teacher'
                     ? <TeacherDashboard user={currentUser} setCurrentPage={setCurrentPage} /> 
-                    : <StudentDashboard user={currentUser} setCurrentPage={setCurrentPage} />
+                    : <StudentDashboard user={currentUser} setCurrentPage={setCurrentPage} globalSettings={globalSettings} />
               )}
               {(currentPage === 'teachers' || currentPage === 'classes' || (currentPage === 'students' && currentUser.role === 'admin')) && (
                 <AdminDashboard initialTab={currentPage === 'teachers' ? 'teachers' : currentPage === 'students' ? 'students' : 'classes'} />
@@ -535,7 +571,7 @@ export default function App() {
                 <MessagesManager user={currentUser} />
               )}
               {currentPage === 'settings' && (
-                <SettingsManager user={currentUser} />
+                <SettingsManager user={currentUser} globalSettings={globalSettings} />
               )}
               {currentPage === 'ai-studio' && (
                 <AIExamGenerator user={currentUser} embedded={true} />
@@ -548,6 +584,12 @@ export default function App() {
               )}
               {currentPage === 'admin-attendance' && (
                 <AdminDashboard initialTab="attendance" />
+              )}
+              {currentPage === 'profile' && (
+                <StudentProfile user={currentUser} globalSettings={globalSettings} />
+              )}
+              {currentPage === 'student-attendance' && currentUser.role === 'student' && (
+                <StudentAttendance user={currentUser} />
               )}
             </motion.div>
           </AnimatePresence>
@@ -564,7 +606,7 @@ function LoginBtn({ role, desc, icon, onClick }: any) {
           {React.cloneElement(icon, { size: 28 })}
        </div>
        <div className="flex-1">
-          <h3 className="text-lg font-bold text-slate-900 leading-none mb-2">أنا {role}</h3>
+          <h3 className="text-lg font-bold text-slate-900 leading-none mb-2">فضاء {role}</h3>
           <p className="text-xs text-slate-400 font-medium">{desc}</p>
        </div>
        <ChevronLeft className="text-slate-200 group-hover:text-blue-600 transition-all group-hover:-translate-x-2" />

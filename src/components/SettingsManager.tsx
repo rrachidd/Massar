@@ -8,7 +8,7 @@ interface SettingsManagerProps {
   user: any;
 }
 
-export function SettingsManager({ user }: SettingsManagerProps) {
+export function SettingsManager({ user, globalSettings }: { user: any, globalSettings: any }) {
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
   
@@ -250,6 +250,38 @@ export function SettingsManager({ user }: SettingsManagerProps) {
               </button>
            </div>
         </form>
+      )}
+
+      {user.role === 'student' && (
+        <div className="bg-white p-10 rounded-[40px] card-shadow border border-slate-100 space-y-8">
+           <h2 className="text-xl font-bold text-slate-800 flex items-center gap-3">
+              <School className="text-emerald-600" /> المعلومات الأكاديمية (غير قابلة للتعديل)
+           </h2>
+           <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pb-4 border-b border-slate-100">
+              <div className="space-y-1">
+                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">المؤسسة التعليمية</p>
+                 <p className="text-base font-bold text-slate-900">{globalSettings?.schoolName || '---'}</p>
+              </div>
+              <div className="space-y-1">
+                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">الموسم الدراسي</p>
+                 <p className="text-base font-bold text-slate-900">{globalSettings?.schoolYear || '---'}</p>
+              </div>
+              <div className="space-y-1">
+                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">القسم</p>
+                 <p className="text-base font-bold text-emerald-600">{user.className || 'غير محدد'}</p>
+              </div>
+              <div className="space-y-1">
+                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">رقم مسار</p>
+                 <p className="text-base font-bold text-slate-900">{user.massarId || '---'}</p>
+              </div>
+           </div>
+           
+           <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100">
+              <p className="text-xs text-amber-700 font-medium leading-relaxed">
+                 ملاحظة: المعلومات الأكاديمية يتم إدارتها من طرف إدارة المؤسسة. في حال وجود خطأ، يرجى مراجعة الإدارة.
+              </p>
+           </div>
+        </div>
       )}
 
       {user.role === 'student' && (

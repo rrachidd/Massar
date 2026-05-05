@@ -32,13 +32,16 @@ export function AttendanceManager({ user }: { user: any }) {
   useEffect(() => {
     fetchClasses();
     fetchHistory();
-  }, [user.uid]);
+  }, [user.id]);
 
   const fetchHistory = async () => {
     try {
+      const tId = auth.currentUser?.uid || user.id;
+      if (!tId) return;
+      
       const q = query(
         collection(db, 'attendance'), 
-        where('teacherId', '==', auth.currentUser?.uid || user.uid),
+        where('teacherId', '==', tId),
         orderBy('submittedAt', 'desc'),
         limit(20)
       );
@@ -69,7 +72,7 @@ export function AttendanceManager({ user }: { user: any }) {
         setClasses(fetchedClasses);
       } else {
         // Fallback for legacy data/direct assignment
-        const q = query(collection(db, 'classes'), where('teacherId', '==', user.uid || user.id));
+        const q = query(collection(db, 'classes'), where('teacherId', '==', user.id));
         const snap = await getDocs(q);
         setClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
       }

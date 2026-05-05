@@ -10,7 +10,7 @@ import {
   collection, query, where, orderBy, onSnapshot, limit, getDocs
 } from 'firebase/firestore';
 
-export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurrentPage: (page: any) => void }) {
+export function StudentDashboard({ user, setCurrentPage, globalSettings }: { user: any, setCurrentPage: (page: any) => void, globalSettings: any }) {
   const [studentLessons, setStudentLessons] = useState<any[]>([]);
   const [studentExams, setStudentExams] = useState<any[]>([]);
   const [studentNews, setStudentNews] = useState<any[]>([]);
@@ -104,28 +104,34 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
   };
 
   useEffect(() => {
-    if (!user.classId) return;
+    if (!user.classId) {
+      setLoading(false);
+      return;
+    }
+
+    const cid = user.classId;
+    const uid = user.id;
 
     // Lessons
-    const qL = query(collection(db, 'lessons'), where('classId', '==', user.classId), orderBy('createdAt', 'desc'), limit(5));
+    const qL = query(collection(db, 'lessons'), where('classId', '==', cid), orderBy('createdAt', 'desc'), limit(5));
     const unsubL = onSnapshot(qL, (snap) => {
       setStudentLessons(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
     // Exams
-    const qE = query(collection(db, 'exams'), where('classId', '==', user.classId), orderBy('createdAt', 'desc'), limit(5));
+    const qE = query(collection(db, 'exams'), where('classId', '==', cid), orderBy('createdAt', 'desc'), limit(5));
     const unsubE = onSnapshot(qE, (snap) => {
       setStudentExams(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
     // News (Announcements for their class or 'all')
-    const qN = query(collection(db, 'announcements'), where('classId', 'in', [user.classId, 'all']), orderBy('createdAt', 'desc'), limit(5));
+    const qN = query(collection(db, 'announcements'), where('classId', 'in', [cid, 'all']), orderBy('createdAt', 'desc'), limit(5));
     const unsubN = onSnapshot(qN, (snap) => {
       setStudentNews(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
     // Messages (Received)
-    const qM = query(collection(db, 'messages'), where('receiverId', '==', user.id), orderBy('createdAt', 'desc'));
+    const qM = query(collection(db, 'messages'), where('receiverId', '==', uid), orderBy('createdAt', 'desc'));
     const unsubM = onSnapshot(qM, (snap) => {
       setStudentMessages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
@@ -133,7 +139,7 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
     // Attendance
     const qA = query(
       collection(db, 'attendance'), 
-      where('classId', '==', user.classId),
+      where('classId', '==', cid),
       orderBy('submittedAt', 'desc'),
       limit(20)
     );
@@ -176,6 +182,8 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                 <p className="text-slate-500 text-[10px] lg:text-sm whitespace-nowrap">القسم: <span className="font-bold text-emerald-600">{user.className || 'غير محدد'}</span></p>
                 <div className="hidden sm:block w-1 h-1 rounded-full bg-slate-300"></div>
                 <p className="text-[10px] lg:text-xs text-slate-400 whitespace-nowrap">رقم مسار: {user.massarId}</p>
+                <div className="hidden sm:block w-1 h-1 rounded-full bg-slate-300"></div>
+                <p className="text-[10px] lg:text-xs text-emerald-600 font-bold whitespace-nowrap">{globalSettings?.schoolName || 'الإعدادية المعتمدة'}</p>
               </div>
            </div>
         </div>
@@ -274,21 +282,19 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                 </div>
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   {exam.type === 'quiz' ? (
-                    <button 
-                      className="flex-1 sm:flex-none px-4 py-1.5 bg-amber-500 text-white rounded-lg text-[10px] lg:text-xs font-bold hover:bg-amber-600 transition-all shadow-sm shadow-amber-500/10"
-                      onClick={() => setCurrentPage('exams')}
-                    >
-                      بدء الكويز
-                    </button>
+                    <div className="flex-1 sm:flex-none px-4 py-1.5 bg-slate-50 text-slate-500 rounded-lg text-[10px] lg:text-xs font-black border border-slate-100">
+                      كويز للمراجعة
+                    </div>
                   ) : (
                     (exam.fileUrl || exam.pdfUrl) && (
                       <a 
                         href={exam.fileUrl || exam.pdfUrl} 
                         target="_blank"
                         rel="noreferrer"
-                        className="flex-1 sm:flex-none px-4 py-1.5 bg-slate-50 text-slate-700 rounded-lg text-[10px] lg:text-xs font-bold hover:bg-orange-600 hover:text-white transition-all text-center"
+                        className="flex-1 sm:flex-none px-4 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-[10px] lg:text-xs font-bold border border-emerald-100 hover:bg-emerald-600 hover:text-white transition-all text-center flex items-center justify-center gap-2"
                       >
-                        تحميل الامتحان
+                        <Download size={14} />
+                        <span>تحميل / معاينة</span>
                       </a>
                     )
                   )}

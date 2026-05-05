@@ -17,7 +17,7 @@ export function NewsManager({ user }: any) {
       if (!user?.id) return;
       try {
         if (user.role === 'admin') {
-          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.uid || user.id)));
+          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.id)));
           setTeacherClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         } else if (user.role === 'teacher') {
           // Re-fetch teacher to get updated assignedClasses
@@ -47,7 +47,7 @@ export function NewsManager({ user }: any) {
     let q;
     const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'announcements'), where('adminId', '==', user.uid || user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'announcements'), where('adminId', '==', user.id), orderBy('createdAt', 'desc'));
     } else if (user.role === 'teacher') {
       q = query(collection(db, 'announcements'), where('adminId', '==', adminId), where('authorId', '==', user.id), orderBy('createdAt', 'desc'));
     } else {

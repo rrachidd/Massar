@@ -22,16 +22,21 @@ export function MessagesManager({ user }: any) {
       if (!user?.id) return;
       try {
         if (user.role === 'admin') {
-          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.uid || user.id)));
+          const uId = user.uid || user.id;
+          if (!uId) return;
+          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', uId)));
           setTeacherClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         } else if (user.role === 'teacher') {
-          const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', user.email)));
+          const email = user.email;
+          if (!email) return;
+          const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', email)));
           if (!userSnap.empty) {
             const userData = userSnap.docs[0].data();
             const currentAssignedClasses = userData.assignedClasses || [];
+            const adminId = user.adminId;
             
-            if (currentAssignedClasses.length > 0) {
-              const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
+            if (currentAssignedClasses.length > 0 && adminId) {
+              const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', adminId)));
               const fetchedClasses = snapClasses.docs
                 .map(d => ({ id: d.id, ...d.data() }))
                 .filter(c => currentAssignedClasses.includes(c.id));
@@ -67,10 +72,18 @@ export function MessagesManager({ user }: any) {
              return;
           }
         } else if (user.role === 'admin') {
-          q = query(collection(db, 'users'), where('adminId', '==', user.uid || user.id), where('role', '==', 'student'));
+          const uId = user.uid || user.id;
+          if (!uId) {
+            setLoading(false);
+            return;
+          }
+          q = query(collection(db, 'users'), where('adminId', '==', uId), where('role', '==', 'student'));
         } else {
           // Students see their teachers
-          // Actually, let's just show teachers who have this class in assignedClasses
+          if (!adminId || !user.classId) {
+            setLoading(false);
+            return;
+          }
           q = query(collection(db, 'users'), where('adminId', '==', adminId), where('role', '==', 'teacher'), where('assignedClasses', 'array-contains', user.classId));
         }
 
@@ -89,14 +102,15 @@ export function MessagesManager({ user }: any) {
 
   // Fetch Messages for selected chat
   useEffect(() => {
-    if (!selectedUser || !user?.id) {
+    const aId = user.adminId;
+    if (!selectedUser || !user?.id || !aId) {
        setChatMessages([]);
        return;
     }
 
     const q = query(
       collection(db, 'messages'),
-      where('adminId', '==', user.adminId),
+      where('adminId', '==', aId),
       where('chatId', 'in', [`${user.id}_${selectedUser.id}`, `${selectedUser.id}_${user.id}`]),
       orderBy('createdAt', 'asc')
     );

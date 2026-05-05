@@ -13,10 +13,14 @@ service cloud.firestore {
       return request.auth != null;
     }
     
+    function getAuthEmail() {
+      return isSignedIn() ? request.auth.token.email.lower() : '';
+    }
+
     function isEmailVerified() {
       return isSignedIn() && (
-        request.auth.token.email_verified == true || 
-        request.auth.token.email.lower().endsWith('@pseudo.com')
+        request.auth.token.get('email_verified', false) == true || 
+        getAuthEmail().endsWith('@pseudo.com')
       );
     }
 
@@ -34,17 +38,24 @@ service cloud.firestore {
       return exists(path) ? get(path).data : {};
     }
 
+    function getLinkedId() {
+      return getUserData(request.auth.uid).get('linkedId', request.auth.uid);
+    }
+
     function isPseudoOwner(userId) {
+      let email = getAuthEmail();
       return isSignedIn() && (
-        request.auth.token.email == 'teacher-' + userId + '@pseudo.com' ||
-        request.auth.token.email == 'student-' + userId + '@pseudo.com'
+        email == ('teacher-' + userId).lower() + '@pseudo.com' ||
+        email == ('student-' + userId).lower() + '@pseudo.com'
       );
     }
 
     function isRole(role) {
       // Check both the auth document (mirror) and system admin email
+      let email = getAuthEmail();
       return isSignedIn() && (
-        request.auth.token.email == 'rrachidv4@gmail.com' ||
+        email == 'moulayidrisselazhar@gmail.com' ||
+        email == 'rrachidv4@gmail.com' ||
         getUserData(request.auth.uid).get('role', '') == role
       );
     }
@@ -74,10 +85,14 @@ service cloud.firestore {
         request.auth.uid == userId || 
         isRole('admin') ||
         existing().get('authUid', '') == request.auth.uid ||
-        isPseudoOwner(userId)
+        incoming().get('authUid', '') == request.auth.uid ||
+        // Explicit check for pseudo-login linking phase
+        (getAuthEmail() == ('student-' + userId).lower() + '@pseudo.com') ||
+        (getAuthEmail() == ('teacher-' + userId).lower() + '@pseudo.com') ||
+        (isPseudoOwner(userId))
       );
 
-      allow delete: if isRole('admin') || request.auth.token.email == 'rrachidv4@gmail.com';
+      allow delete: if isRole('admin') || getAuthEmail() in ['rrachidv4@gmail.com', 'moulayidrisselazhar@gmail.com'];
     }
 
     match /classes/{classId} {
@@ -107,15 +122,22 @@ service cloud.firestore {
     }
 
     match /messages/{id} {
-      allow read: if isSignedIn() && (
+      allow get: if isSignedIn() && (
+        isRole('admin') ||
         resource.data.senderId == request.auth.uid || 
-        resource.data.receiverId == request.auth.uid
+        resource.data.receiverId == request.auth.uid ||
+        resource.data.senderId == getLinkedId() || 
+        resource.data.receiverId == getLinkedId() ||
+        resource.data.adminId == request.auth.uid
       );
+      allow list: if isSignedIn();
       allow create: if isSignedIn();
+      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isRole('admin'));
     }
 
     match /attendance/{id} {
-      allow read: if isRole('admin') || isRole('teacher');
+      allow get: if isRole('admin') || isRole('teacher') || (isSignedIn() && resource.data.classId == getUserData(getLinkedId()).classId);
+      allow list: if isSignedIn();
       allow write: if isRole('admin') || isRole('teacher');
     }
 
