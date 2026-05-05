@@ -17,7 +17,7 @@ export function NewsManager({ user }: any) {
       if (!user?.id) return;
       try {
         if (user.role === 'admin') {
-          const snap = await getDocs(collection(db, 'classes'));
+          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.uid || user.id)));
           setTeacherClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         } else if (user.role === 'teacher') {
           // Re-fetch teacher to get updated assignedClasses
@@ -27,7 +27,7 @@ export function NewsManager({ user }: any) {
             const currentAssignedClasses = userData.assignedClasses || [];
             
             if (currentAssignedClasses.length > 0) {
-              const snapClasses = await getDocs(collection(db, 'classes'));
+              const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
               const fetchedClasses = snapClasses.docs
                 .map(d => ({ id: d.id, ...d.data() }))
                 .filter(c => currentAssignedClasses.includes(c.id));
@@ -45,13 +45,14 @@ export function NewsManager({ user }: any) {
   useEffect(() => {
     if (!user?.id) return;
     let q;
+    const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'announcements'), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'announcements'), where('adminId', '==', user.uid || user.id), orderBy('createdAt', 'desc'));
     } else if (user.role === 'teacher') {
-      q = query(collection(db, 'announcements'), where('authorId', '==', user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'announcements'), where('adminId', '==', adminId), where('authorId', '==', user.id), orderBy('createdAt', 'desc'));
     } else {
       if (!user.classId) return;
-      q = query(collection(db, 'announcements'), where('classId', 'in', [user.classId, 'all']), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'announcements'), where('adminId', '==', adminId), where('classId', 'in', [user.classId, 'all']), orderBy('createdAt', 'desc'));
     }
 
     const unsubscribe = onSnapshot(q, (snap) => {
@@ -78,6 +79,7 @@ export function NewsManager({ user }: any) {
         content,
         authorId: user.id,
         authorName: user.name,
+        adminId: user.adminId || '',
         classId: classId || 'all',
         createdAt: new Date().toISOString(),
         date: new Date().toLocaleDateString('ar-DZ')

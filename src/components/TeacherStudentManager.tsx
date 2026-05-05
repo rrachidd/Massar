@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Filter, GraduationCap, MessageSquare, Printer } from 'lucide-react';
 import { db } from '../lib/firebase';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
 import { printStudentList } from '../lib/printUtils';
 
 export function TeacherStudentManager({ user }: { user: any }) {
@@ -18,18 +18,18 @@ export function TeacherStudentManager({ user }: { user: any }) {
   const fetchMyStudents = async () => {
     setLoading(true);
     try {
-      // 1. Re-fetch teacher to get updated assignedClasses
-      const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', user.email)));
+      // 1. Re-fetch teacher to get updated assignedClasses using stable doc ID
+      const userDoc = await getDoc(doc(db, 'users', user.id));
       let currentAssignedClasses: string[] = [];
-      if (!userSnap.empty) {
-        const userData = userSnap.docs[0].data();
+      if (userDoc.exists()) {
+        const userData = userDoc.data();
         currentAssignedClasses = userData.assignedClasses || [];
       }
 
       // 2. Fetch classes details
       let myClasses: any[] = [];
       if (currentAssignedClasses.length > 0) {
-        const snapClasses = await getDocs(collection(db, 'classes'));
+        const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
         myClasses = snapClasses.docs
           .map(d => ({ id: d.id, ...d.data() }))
           .filter(c => currentAssignedClasses.includes(c.id));
@@ -147,7 +147,7 @@ export function TeacherStudentManager({ user }: { user: any }) {
                         </div>
                       </td>
                       <td className="px-6 py-5 font-bold text-slate-800">{student.lastName || student.name?.split(' ')[0] || '---'}</td>
-                      <td className="px-6 py-5 font-bold text-slate-800">{student.firstName || student.name?.split(' ').slice(1).join(' ') || '---'}</td>
+                      <td className="px-6 py-5 font-bold text-slate-800">{student.firstName || student.name?.split(' ')?.slice(1).join(' ') || '---'}</td>
                   <td className="px-6 py-5 text-center">
                     <span className={`px-3 py-1 rounded-full text-[10px] font-bold ${student.gender === 'إناث' || student.gender === 'أنثى' ? 'bg-pink-50 text-pink-600' : 'bg-blue-50 text-blue-600'}`}>
                       {student.gender || '---'}

@@ -8,7 +8,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from "@google/genai";
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { collection, addDoc, getDocs, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, getDocs, serverTimestamp, query, where, doc, getDoc } from 'firebase/firestore';
 
 export function AIExamGenerator({ 
   user, 
@@ -53,11 +53,20 @@ export function AIExamGenerator({
   }, []);
 
   const fetchClasses = async () => {
+    if (!user?.adminId) return;
     try {
-      const snap = await getDocs(collection(db, 'classes'));
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      // If teacher, filter by their assigned classes if applicable
-      // For now, list all. TeacherDashboard logic usually has user.classId or similar
+      const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
+      let list = snap.docs.map(d => ({ id: d.id, ...d.data() })) as any[];
+      
+      // Filter by teacher's assigned classes if applicable
+      if (user.role === 'teacher') {
+        const userDoc = await getDoc(doc(db, 'users', user.id));
+        if (userDoc.exists()) {
+          const assigned = userDoc.data().assignedClasses || [];
+          list = list.filter(c => assigned.includes(c.id));
+        }
+      }
+      
       setClasses(list);
     } catch (e) {
       console.warn("Could not fetch classes:", e);
@@ -65,10 +74,11 @@ export function AIExamGenerator({
   };
 
   const fetchSettings = async () => {
+    if (!user?.adminId) return;
     try {
-      const snap = await getDocs(collection(db, 'settings'));
+      const snap = await getDocs(query(collection(db, 'settings'), where('adminId', '==', user.adminId)));
       if (!snap.empty) {
-        const s = snap.docs[0].data();
+        const s = snap.docs[0].data() as any;
         setSettings(s);
         setFormData(prev => ({
           ...prev,
@@ -334,6 +344,7 @@ export function AIExamGenerator({
         title,
         subject: formData.subject,
         teacherId: user.id,
+        adminId: user.adminId || '',
         content: generatedExam,
         type: 'ai_generated',
         createdAt: serverTimestamp(),

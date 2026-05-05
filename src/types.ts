@@ -9,6 +9,7 @@ export interface Lesson {
   fileType?: string;
   classId?: string;
   teacherId?: string;
+  adminId?: string;
   createdAt?: any;
 }
 
@@ -37,6 +38,7 @@ export interface Exam {
   submissions: Submission[];
   classId?: string;
   teacherId?: string;
+  adminId?: string;
   createdAt?: any;
 }
 
@@ -46,6 +48,7 @@ export interface QuizResult {
   studentId: string;
   studentName: string;
   teacherId?: string;
+  adminId?: string;
   classId?: string;
   score: number;
   totalQuestions: number;
@@ -60,6 +63,7 @@ export interface News {
   date: string;
   classId?: string;
   authorId?: string;
+  adminId?: string;
   createdAt?: any;
 }
 
@@ -72,6 +76,7 @@ export interface Message {
   content: string;
   date: string;
   read: boolean;
+  adminId?: string;
 }
 
 export interface User {
@@ -79,6 +84,7 @@ export interface User {
   name: string;
   role: 'teacher' | 'student' | 'admin';
   email: string;
+  adminId?: string;
   avatar?: string;
   massarId?: string;
   classId?: string;

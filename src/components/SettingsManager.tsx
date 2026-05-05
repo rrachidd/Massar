@@ -37,7 +37,7 @@ export function SettingsManager({ user }: SettingsManagerProps) {
       setLoading(true);
       try {
         if (user.role === 'admin') {
-          const docRef = doc(db, 'settings', 'global');
+          const docRef = doc(db, 'settings', user.id);
           const docSnap = await getDoc(docRef);
           if (docSnap.exists()) {
             setAdminSettings(docSnap.data() as any);
@@ -67,7 +67,10 @@ export function SettingsManager({ user }: SettingsManagerProps) {
     e.preventDefault();
     setLoading(true);
     try {
-      await setDoc(doc(db, 'settings', 'global'), adminSettings);
+      await setDoc(doc(db, 'settings', user.id), {
+        ...adminSettings,
+        adminId: user.id
+      });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (e) {

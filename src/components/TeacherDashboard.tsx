@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { db } from '../lib/firebase';
-import { collection, query, where, getDocs, orderBy } from 'firebase/firestore';
+import { collection, query, where, getDocs, orderBy, doc, getDoc } from 'firebase/firestore';
 
 export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (page: string) => void, user: any }) {
   const [studentCount, setStudentCount] = useState(0);
@@ -23,10 +23,10 @@ export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (pa
       if (!user?.email || !user?.id) return;
       try {
         // Profile and Classes
-        const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', user.email)));
+        const userDoc = await getDoc(doc(db, 'users', user.id));
         let currentAssignedClasses: string[] = [];
-        if (!userSnap.empty) {
-          const userData = userSnap.docs[0].data();
+        if (userDoc.exists()) {
+          const userData = userDoc.data();
           setProfile(userData);
           currentAssignedClasses = userData.assignedClasses || [];
         }
@@ -158,8 +158,8 @@ export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (pa
           </div>
         </div>
         <div className="flex flex-wrap gap-3">
-          {myClassList.map(c => (
-            <div key={c.id} className="px-6 py-3 bg-slate-50 border border-slate-100 rounded-2xl flex items-center gap-3 group hover:border-blue-200 transition-all">
+          {myClassList.map((c, idx) => (
+            <div key={`${c.id}-${idx}`} className="px-6 py-3 bg-slate-50 border border-slate-100 rounded-2xl flex items-center gap-3 group hover:border-blue-200 transition-all">
               <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-xs font-black text-blue-600 shadow-sm border border-slate-100 group-hover:scale-110 transition-transform">
                 {c.name.charAt(0)}
               </div>
@@ -187,9 +187,9 @@ export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (pa
             </div>
          </div>
          <div className="flex -space-x-3 space-x-reverse overflow-hidden">
-            {onlineStudents.slice(0, 10).map((student) => (
+            {onlineStudents.slice(0, 10).map((student, idx) => (
                <div 
-                  key={student.id} 
+                  key={`${student.id}-${idx}`} 
                   title={student.name}
                   className="w-10 h-10 rounded-full border-2 border-white bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-600 shadow-sm"
                >
@@ -245,8 +245,8 @@ export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (pa
             <button onClick={() => setCurrentPage('lessons')} className="text-blue-600 text-sm font-bold">إدارة الدروس</button>
           </div>
           <div className="space-y-6">
-            {recentActivity.map((item) => (
-              <div key={item.id} className="flex gap-4 items-start">
+            {recentActivity.map((item, idx) => (
+              <div key={`${item.id}-${idx}`} className="flex gap-4 items-start">
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${item.type === 'lesson' ? 'bg-blue-50 text-blue-600' : 'bg-emerald-50 text-emerald-600'}`}>
                   {item.type === 'lesson' ? <BookOpen size={20} /> : <FileText size={20} />}
                 </div>
@@ -274,8 +274,8 @@ export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (pa
             <button onClick={() => setCurrentPage('messages')} className="text-blue-600 text-sm font-bold">فتح البريد</button>
           </div>
           <div className="space-y-6">
-            {myMessages.slice(0, 3).map((msg: any) => (
-              <div key={msg.id} className="flex items-center gap-4">
+            {myMessages.slice(0, 3).map((msg: any, idx) => (
+              <div key={`${msg.id}-${idx}`} className="flex items-center gap-4">
                 <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-xs shrink-0">
                   {msg.senderName.charAt(0)}
                 </div>

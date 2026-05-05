@@ -21,6 +21,8 @@ import { MessagesManager } from './components/MessagesManager';
 import { TeacherStudentManager } from './components/TeacherStudentManager';
 import { SettingsManager } from './components/SettingsManager';
 import { AIExamGenerator } from './components/AIExamGenerator';
+import { LessonSummaries } from './components/LessonSummaries';
+import { AttendanceManager } from './components/AttendanceManager';
 import { User as UserType } from './types';
 
 // Types for navigation
@@ -34,6 +36,7 @@ type Page =
   | 'stats'
   | 'settings'
   | 'ai-studio'
+  | 'lesson-summaries'
   | 'teachers'
   | 'students'
   | 'classes'
@@ -42,11 +45,13 @@ type Page =
 import { 
   signInWithPopup, 
   GoogleAuthProvider,
-  signInAnonymously,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
   onAuthStateChanged
 } from 'firebase/auth';
-import { auth, db } from './lib/firebase';
-import { doc, getDoc, setDoc, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
+import firebaseConfig from '../firebase-applet-config.json';
+import { doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserType | null>(() => {
@@ -63,63 +68,81 @@ export default function App() {
       console.log("Auth state changed:", user ? `UID: ${user.uid}` : "Logged out");
       if (user) {
         try {
-          // Check if user has a document at users/{user.uid}
-          const userDoc = await getDoc(doc(db, 'users', user.uid));
-          if (userDoc.exists()) {
-            const data = userDoc.data() as UserType;
-            const updatedUser = { ...data, id: data.docId || user.uid };
+          // 1. First, always try searching by authUid field (most reliable for linked users)
+          const q = query(collection(db, 'users'), where('authUid', '==', user.uid));
+          const snap = await getDocs(q);
+          
+          let data: any = null;
+          if (!snap.empty) {
+            data = snap.docs[0].data();
+            data.id = snap.docs[0].id;
+          } else {
+            // 2. Fallback to direct ID check (primary for admins or first-time setups)
+            try {
+              const userDoc = await getDoc(doc(db, 'users', user.uid));
+              if (userDoc.exists()) {
+                data = userDoc.data();
+                data.id = userDoc.id;
+              }
+            } catch (e) {
+              console.log("Direct UID fetch skipped (likely permissions or not an admin ID)");
+            }
+          }
+
+          if (data) {
+            const updatedUser = { ...data, id: data.id || user.uid } as UserType;
             setCurrentUser(updatedUser);
             localStorage.setItem('currentUser', JSON.stringify(updatedUser));
+
+            // Mirror role to lookup document for security rules
+            // This ensures isRole() works in firestore.rules
+            const mirrorData: any = {
+              isProfileLookup: true,
+              linkedId: updatedUser.id
+            };
+            if (updatedUser.role) mirrorData.role = updatedUser.role;
+
+            setDoc(doc(db, 'users', user.uid), mirrorData, { merge: true }).catch(() => {});
           } else {
-            console.log("No user document found for UID, checking email...");
-            // Try to find if there's a document with this email
-            if (user.email) {
-              const q = query(collection(db, 'users'), where('email', '==', user.email));
-              const snap = await getDocs(q);
-              if (!snap.empty) {
-                const userData = snap.docs[0].data();
-                const docId = snap.docs[0].id;
-                // Link it!
-                await setDoc(doc(db, 'users', user.uid), {
-                  ...userData,
-                  docId: docId,
-                  linkedAt: new Date().toISOString()
-                });
-                const updatedUser = { id: docId, ...userData } as UserType;
-                setCurrentUser(updatedUser);
-                localStorage.setItem('currentUser', JSON.stringify(updatedUser));
-              } else if (user.email === 'rrachidv4@gmail.com') {
-                  const newUser = {
-                    name: user.displayName || 'المدير المسؤول',
-                    email: user.email,
-                    role: 'admin',
-                    createdAt: new Date().toISOString()
-                  };
-                  await setDoc(doc(db, 'users', user.uid), newUser);
-                  setCurrentUser({ id: user.uid, ...newUser } as UserType);
-              }
-            }
+            console.log("No user document found for UID, automatically registering as admin...");
+            const newUser = {
+              name: user.displayName || 'مدير جديد',
+              email: user.email || '',
+              role: 'admin',
+              adminId: user.uid,
+              createdAt: new Date().toISOString(),
+              avatar: user.photoURL || ''
+            };
+            await setDoc(doc(db, 'users', user.uid), newUser);
+            const currentUserObj = { id: user.uid, ...newUser } as UserType;
+            setCurrentUser(currentUserObj);
+            localStorage.setItem('currentUser', JSON.stringify(currentUserObj));
           }
         } catch (e) {
           console.error("Session restoration failed:", e);
         }
       } else {
-        // If no firebase user, and we were logged in, maybe clean up?
-        // But for anonymous it might be tricky.
-        // For now, let local storage persist if they haven't explicitly logged out.
+        // Logged out in Firebase
+        setCurrentUser(null);
+        setGlobalSettings(null);
+        localStorage.removeItem('currentUser');
       }
       setLoading(false);
     });
 
-    const unsubSettings = onSnapshot(doc(db, 'settings', 'global'), (snap) => {
-      if (snap.exists()) setGlobalSettings(snap.data());
-    });
+    const settingsId = currentUser?.adminId || currentUser?.id;
+    let unsubSettings = () => {};
+    if (settingsId) {
+      unsubSettings = onSnapshot(doc(db, 'settings', settingsId), (snap) => {
+        if (snap.exists()) setGlobalSettings(snap.data());
+      });
+    }
 
     return () => {
       unsubscribe();
       unsubSettings();
     };
-  }, []);
+  }, [currentUser?.id, currentUser?.adminId]);
 
   // Heartbeat to mark user as active
   useEffect(() => {
@@ -156,112 +179,124 @@ export default function App() {
         const snap = await getDocs(q);
         
         if (snap.empty) {
-           if (fbUser.email === 'rrachidv4@gmail.com') {
-              const newUser = {
-                name: fbUser.displayName || 'المدير المسؤول',
-                email: fbUser.email,
-                role: 'admin',
-                createdAt: new Date().toISOString(),
-                avatar: fbUser.photoURL || ''
-              };
-              await setDoc(doc(db, 'users', fbUser.uid), newUser);
-              userFound = { id: fbUser.uid, ...newUser } as UserType;
-           } else {
-              await auth.signOut();
-              throw new Error("هذا البريد غير مسجل كمدير.");
-           }
+           const newUser = {
+             name: fbUser.displayName || 'مدير جديد',
+             email: fbUser.email,
+             role: 'admin',
+             adminId: fbUser.uid,
+             createdAt: new Date().toISOString(),
+             avatar: fbUser.photoURL || ''
+           };
+           await setDoc(doc(db, 'users', fbUser.uid), newUser);
+           userFound = { id: fbUser.uid, ...newUser } as UserType;
         } else {
            const userData = snap.docs[0].data();
-           if (userData.role !== 'admin') {
+           // Allow system admin even if role in DB is different (to prevent lockout)
+           const isSystemEmail = fbUser.email === 'rrachidv4@gmail.com';
+           if (userData.role !== 'admin' && !isSystemEmail) {
              await auth.signOut();
              throw new Error("عذراً، هذا الحساب ليس له صلاحيات مدير.");
            }
-           userFound = { id: fbUser.uid, ...userData } as UserType;
+           userFound = { id: fbUser.uid, ...userData, role: isSystemEmail ? 'admin' : userData.role } as UserType;
         }
-      } else if (role === 'teacher') {
-        const usersRef = collection(db, 'users');
-        const email = credentials.email?.trim();
-        const password = credentials.password?.trim();
-        
-        const q = query(
-          usersRef, 
-          where('email', '==', email),
-          where('initialPassword', '==', password),
-          where('role', '==', 'teacher')
-        );
-        const snap = await getDocs(q);
-        
-        if (snap.empty) {
-          throw new Error("البريد الإلكتروني أو كلمة المرور غير صحيحة");
-        }
-        
-        const userData = snap.docs[0].data();
-        const docId = snap.docs[0].id;
-
-        try {
-          console.log("Attempting anonymous auth for teacher...");
-          const authResult = await signInAnonymously(auth);
-          console.log("Anonymous auth success, UID:", authResult.user.uid);
-          // Create/Update a pointer document with the UID as the ID
-          await setDoc(doc(db, 'users', authResult.user.uid), {
-            ...userData,
-            docId: docId, // Store the original document ID
-            linkedAt: new Date().toISOString()
-          });
-          console.log("User document linked to UID successfully.");
-        } catch (authErr) {
-          console.warn("Firebase Anonymous Auth restricted or failed:", authErr);
-        }
-        
-        userFound = { id: docId, ...userData } as UserType;
       } else {
         const usersRef = collection(db, 'users');
-        const massarId = credentials.username?.trim();
-        const password = credentials.password?.trim();
-        
-        // Try exact match first
-        let q = query(
-          usersRef, 
-          where('massarId', '==', massarId),
-          where('tempPassword', '==', password),
-          where('role', '==', 'student')
-        );
-        let snap = await getDocs(q);
-        
-        // If not found, try uppercase massarId (common case)
-        if (snap.empty && massarId) {
-          q = query(
-            usersRef, 
-            where('massarId', '==', massarId.toUpperCase()),
-            where('tempPassword', '==', password),
-            where('role', '==', 'student')
-          );
-          snap = await getDocs(q);
+        let email = '';
+        let password = '';
+        let tempUserFound: any = null;
+
+        if (role === 'teacher') {
+          const loginId = credentials.username?.trim().toLowerCase() || '';
+          const providedPassword = credentials.password?.trim() || '';
+          
+          // Try fetching by username or email
+          let q = query(usersRef, where('username', '==', loginId), where('role', '==', 'teacher'));
+          let snap = await getDocs(q);
+          
+          if (snap.empty) {
+            q = query(usersRef, where('email', '==', loginId), where('role', '==', 'teacher'));
+            snap = await getDocs(q);
+          }
+
+          if (snap.empty) {
+            throw new Error("اسم المستخدم أو البريد الإلكتروني غير موجود");
+          }
+
+          tempUserFound = { id: snap.docs[0].id, ...snap.docs[0].data() };
+          const correctPassword = tempUserFound.initialPassword || tempUserFound.username;
+          
+          if (providedPassword !== correctPassword) {
+            throw new Error("كلمة المرور غير صحيحة");
+          }
+
+          email = `teacher-${tempUserFound.id}@pseudo.com`;
+        } else {
+          const massarId = (credentials.username?.trim() || '').toUpperCase();
+          const providedPassword = credentials.password?.trim() || '';
+          
+          let q = query(usersRef, where('massarId', '==', massarId), where('role', '==', 'student'));
+          let snap = await getDocs(q);
+          
+          if (snap.empty) {
+            // Also try lowercase just in case
+            q = query(usersRef, where('massarId', '==', massarId.toLowerCase()), where('role', '==', 'student'));
+            snap = await getDocs(q);
+          }
+
+          if (snap.empty) {
+            throw new Error("رقم مسار غير موجود");
+          }
+
+          tempUserFound = { id: snap.docs[0].id, ...snap.docs[0].data() };
+          const correctPassword = tempUserFound.tempPassword;
+
+          if (providedPassword !== correctPassword) {
+            throw new Error("كلمة المرور غير صحيحة");
+          }
+
+          email = `student-${tempUserFound.id}@pseudo.com`;
         }
 
-        if (snap.empty) {
-          throw new Error("رقم مسار أو كلمة المرور غير صحيحة");
-        }
-        
-        const userData = snap.docs[0].data();
-        const docId = snap.docs[0].id;
-
+        // Now authenticate with Firebase Auth using a STABLE internal password
+        const INTERNAL_STABLE_PWD = "permanent-auth-password-123";
+        let fbUser;
         try {
-          console.log("Attempting anonymous auth for student...");
-          const authResult = await signInAnonymously(auth);
-          console.log("Anonymous auth success (student), UID:", authResult.user.uid);
-          // Create/Update a pointer document with the UID as the ID
-          await setDoc(doc(db, 'users', authResult.user.uid), {
-            ...userData,
-            docId: docId,
-            linkedAt: new Date().toISOString()
-          });
-          console.log("Student document linked successfully.");
-        } catch (authErr) {
-          console.warn("Firebase Anonymous Auth restricted or failed:", authErr);
+          const res = await signInWithEmailAndPassword(auth, email, INTERNAL_STABLE_PWD);
+          fbUser = res.user;
+        } catch (signInErr: any) {
+          if (signInErr.code === 'auth/user-not-found' || signInErr.code === 'auth/invalid-credential' || signInErr.code === 'auth/invalid-email') {
+            try {
+              const res = await createUserWithEmailAndPassword(auth, email, INTERNAL_STABLE_PWD);
+              fbUser = res.user;
+            } catch (createErr: any) {
+              const consoleUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+              if (createErr.code === 'auth/email-already-in-use') {
+                 const res = await signInWithEmailAndPassword(auth, email, INTERNAL_STABLE_PWD);
+                 fbUser = res.user;
+              } else if (createErr.code === 'auth/operation-not-allowed' || createErr.code === 'auth/admin-restricted-operation') {
+                throw new Error(`خطأ: خدمة تسجيل الدخول غير مفعلة.\n1. افتح الرابط: ${consoleUrl}\n2. قم بتفعيل "Email/Password" و "Anonymous" في قائمة Sign-in method.`);
+              } else {
+                throw createErr;
+              }
+            }
+          } else {
+             throw signInErr;
+          }
         }
-        
-        userFound = { id: docId, ...userData } as UserType;
+
+        if (fbUser) {
+          try {
+            // Update the original user document with the authUid to link them
+            await updateDoc(doc(db, 'users', tempUserFound.id), {
+              authUid: fbUser.uid,
+              linkedAt: new Date().toISOString()
+            });
+          } catch (e) {
+            handleFirestoreError(e, OperationType.WRITE, `users/${tempUserFound.id}`);
+            throw e;
+          }
+          userFound = { ...tempUserFound, authUid: fbUser.uid };
+        }
       }
 
       if (userFound) {
@@ -278,9 +313,16 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
-    setCurrentUser(null);
-    localStorage.removeItem('currentUser');
+  const handleLogout = async () => {
+    try {
+      await auth.signOut();
+      setCurrentUser(null);
+      setGlobalSettings(null);
+      localStorage.removeItem('currentUser');
+      setCurrentPage('dashboard');
+    } catch (e) {
+      console.error("Logout failed:", e);
+    }
   };
 
   if (!currentUser) {
@@ -327,7 +369,7 @@ export default function App() {
                   {selectedLoginRole === 'admin' 
                     ? "يرجى الدخول باستخدام حساب Google المعتمد للمدير"
                     : selectedLoginRole === 'teacher'
-                    ? "يرجى إدخال البريد الإلكتروني وكلمة المرور المسلمة لك" 
+                    ? "يرجى إدخال اسم المستخدم وكلمة المرور المسلمة لك" 
                     : "يرجى إدخال البيانات المعتمدة للوصول لفضاء عملك"}
                 </p>
                 
@@ -368,8 +410,8 @@ export default function App() {
                       </div>
                     ) : (
                       <div className="space-y-2">
-                         <label className="text-xs font-bold text-slate-500 mr-2">البريد الإلكتروني</label>
-                         <input required type="email" name="email" placeholder="example@gmail.com" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
+                         <label className="text-xs font-bold text-slate-500 mr-2">اسم المستخدم</label>
+                         <input required name="username" placeholder="اسم المستخدم" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
                       </div>
                     )}
                     
@@ -471,6 +513,15 @@ export default function App() {
               )}
               {currentPage === 'ai-studio' && (
                 <AIExamGenerator user={currentUser} embedded={true} />
+              )}
+              {currentPage === 'lesson-summaries' && (
+                <LessonSummaries />
+              )}
+              {currentPage === 'attendance' && (
+                <AttendanceManager user={currentUser} />
+              )}
+              {currentPage === 'admin-attendance' && (
+                <AdminDashboard initialTab="attendance" />
               )}
             </motion.div>
           </AnimatePresence>

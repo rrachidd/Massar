@@ -5,7 +5,7 @@ import { motion } from 'motion/react';
 import { db, storage, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 import { 
   collection, query, where, orderBy, onSnapshot, 
-  addDoc, deleteDoc, doc, getDocs, serverTimestamp, updateDoc 
+  getDoc, addDoc, deleteDoc, doc, getDocs, serverTimestamp, updateDoc 
 } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL, uploadBytes, deleteObject } from 'firebase/storage';
 import { QuizQuestion, Exam, QuizResult } from '../types';
@@ -48,13 +48,14 @@ export function ExamManager({ user }: any) {
   useEffect(() => {
     if (!user?.id) return;
     let q;
+    const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'exams'), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'exams'), where('adminId', '==', user.uid || user.id), orderBy('createdAt', 'desc'));
     } else if (user.role === 'teacher') {
-      q = query(collection(db, 'exams'), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'exams'), where('adminId', '==', adminId), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
     } else {
       if (!user.classId) return;
-      q = query(collection(db, 'exams'), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'exams'), where('adminId', '==', adminId), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
     }
 
     const unsubscribe = onSnapshot(q, (snap) => {
@@ -72,14 +73,15 @@ export function ExamManager({ user }: any) {
     
     // Fetch submissions
     let q;
+    const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'quiz_results'), orderBy('submittedAt', 'desc'));
+      q = query(collection(db, 'quiz_results'), where('adminId', '==', user.uid || user.id), orderBy('submittedAt', 'desc'));
     } else if (user.role === 'teacher') {
-      q = query(collection(db, 'quiz_results'), where('teacherId', '==', user.id), orderBy('submittedAt', 'desc'));
+      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId), where('teacherId', '==', user.id), orderBy('submittedAt', 'desc'));
     } else {
       // Student: only see own results (using docId or UID as stored)
       const sid = user.id || user.docId || auth.currentUser?.uid;
-      q = query(collection(db, 'quiz_results'), where('studentId', '==', sid), orderBy('submittedAt', 'desc'));
+      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId), where('studentId', '==', sid), orderBy('submittedAt', 'desc'));
     }
     
     const unsubscribe = onSnapshot(q, (snap) => {
@@ -98,15 +100,19 @@ export function ExamManager({ user }: any) {
   }, [user.id, user.role]);
 
   const fetchTeacherClasses = async () => {
-    if (!user?.email) return;
+    if (!user?.id) return;
     try {
-      const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', user.email)));
-      if (!userSnap.empty) {
-        const userData = userSnap.docs[0].data();
+      const userDoc = await getDoc(doc(db, 'users', user.id));
+      if (userDoc.exists()) {
+        const userData = userDoc.data();
         const currentAssignedClasses = userData.assignedClasses || [];
         
         if (currentAssignedClasses.length > 0) {
-          const snapClasses = await getDocs(collection(db, 'classes'));
+          // Optimization: Only fetch classes for this admin
+          const snapClasses = await getDocs(query(
+            collection(db, 'classes'), 
+            where('adminId', '==', user.adminId || '')
+          ));
           const fetchedClasses = snapClasses.docs
             .map(d => ({ id: d.id, ...d.data() }))
             .filter(c => currentAssignedClasses.includes(c.id));
@@ -114,7 +120,7 @@ export function ExamManager({ user }: any) {
         }
       }
     } catch (e) {
-      handleFirestoreError(e, OperationType.LIST, 'users/classes');
+      handleFirestoreError(e, OperationType.LIST, 'classes');
     }
   };
 
@@ -200,6 +206,7 @@ export function ExamManager({ user }: any) {
         date: f.get('date'),
         classId: f.get('classId'),
         teacherId: user.id,
+        adminId: user.adminId || '',
         createdAt: serverTimestamp(),
         pdfUrl: fileUrl,
         fileUrl: fileUrl, // Keep both for safety
@@ -264,6 +271,7 @@ export function ExamManager({ user }: any) {
       studentName: user.name,
       teacherId: takingQuiz.teacherId,
       classId: takingQuiz.classId,
+      adminId: user.adminId || '',
       score,
       totalQuestions: takingQuiz.questions?.length || 0,
       answers,
@@ -556,8 +564,8 @@ export function ExamManager({ user }: any) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {examsList.map((exam: any) => (
-                <tr key={exam.id} className="hover:bg-slate-50 transition-colors">
+              {examsList.map((exam: any, idx: number) => (
+                <tr key={`${exam.id}-${idx}`} className="hover:bg-slate-50 transition-colors">
                   <td className="px-6 py-4 font-bold text-slate-900">{exam.title}</td>
                   <td className="px-6 py-4">
                     <span className={`px-3 py-1 rounded-full text-[10px] font-bold ${
@@ -651,8 +659,8 @@ export function ExamManager({ user }: any) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {submissions.map((sub: any) => (
-                    <tr key={sub.id} className="hover:bg-slate-50">
+                  {submissions.map((sub: any, idx: number) => (
+                    <tr key={`${sub.id}-${idx}`} className="hover:bg-slate-50">
                       <td className="px-6 py-4">
                         <div className="font-bold text-slate-900">{sub.studentName}</div>
                       </td>
@@ -752,7 +760,7 @@ export function ExamManager({ user }: any) {
                     <button type="button" onClick={handleAddQuestion} className="text-xs text-emerald-600 font-bold hover:underline">+ إضافة سؤال</button>
                   </div>
                   {questions.map((q, idx) => (
-                    <div key={q.id} className="p-4 bg-slate-50 rounded-2xl space-y-3 relative group">
+                    <div key={`${q.id}-${idx}`} className="p-4 bg-slate-50 rounded-2xl space-y-3 relative group">
                        <button type="button" onClick={() => setQuestions(questions.filter((_, i) => i !== idx))} className="absolute top-2 left-2 text-slate-300 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100"><Trash2 size={14}/></button>
                        <input required placeholder={`السؤال ${idx + 1}`} value={q.text} onChange={(e) => updateQuestion(idx, 'text', e.target.value)} className="w-full bg-white px-4 py-2 rounded-lg border-none text-sm outline-none" />
                        <div className="grid grid-cols-2 gap-2">

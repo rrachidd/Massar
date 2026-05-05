@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   LayoutDashboard, BookOpen, FileText, Bell, 
   MessageSquare, Users, BarChart3, Settings, LogOut, User,
-  GraduationCap, Sparkles
+  GraduationCap, Sparkles, Clock
 } from 'lucide-react';
 import { User as UserType } from '../types';
 
@@ -22,13 +22,16 @@ export function Sidebar({ user, currentPage, setCurrentPage, onLogout }: Sidebar
     { id: 'teachers', label: 'إدارة الأساتذة', icon: <Users /> },
     { id: 'students', label: 'إدارة التلاميذ', icon: <GraduationCap /> },
     { id: 'classes', label: 'إدارة الأقسام', icon: <BookOpen /> },
+    { id: 'admin-attendance', label: 'الغيابات والتأخرات', icon: <Clock /> },
     { id: 'admin-stats', label: 'الإحصائيات', icon: <BarChart3 /> },
     { id: 'settings', label: 'الإعدادات', icon: <Settings /> },
   ] : isTeacher ? [
     { id: 'dashboard', label: 'الرئيسية', icon: <LayoutDashboard /> },
     { id: 'lessons', label: 'الدروس', icon: <BookOpen /> },
     { id: 'exams', label: 'الامتحانات', icon: <FileText /> },
+    { id: 'attendance', label: 'الغيابات والتأخرات', icon: <Clock /> },
     { id: 'ai-studio', label: 'توليد الإمتحانات', icon: <Sparkles className="text-yellow-400" /> },
+    { id: 'lesson-summaries', label: 'ملخصات الدروس', icon: <FileText className="text-emerald-500" /> },
     { id: 'news', label: 'المستجدات', icon: <Bell /> },
     { id: 'messages', label: 'الرسائل', icon: <MessageSquare /> },
     { id: 'students', label: 'التلاميذ', icon: <Users /> },

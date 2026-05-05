@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { 
   BookOpen, FileText, Bell, MessageSquare, 
-  Download, Upload, CheckCircle2, ChevronLeft, Send, Sparkles, Printer, X
+  Download, Upload, CheckCircle2, ChevronLeft, Send, Sparkles, Printer, X,
+  XCircle, AlertCircle, Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { db } from '../lib/firebase';
@@ -14,6 +15,7 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
   const [studentExams, setStudentExams] = useState<any[]>([]);
   const [studentNews, setStudentNews] = useState<any[]>([]);
   const [studentMessages, setStudentMessages] = useState<any[]>([]);
+  const [studentAttendance, setStudentAttendance] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewingLesson, setViewingLesson] = useState<any>(null);
 
@@ -128,18 +130,35 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
       setStudentMessages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
+    // Attendance
+    const qA = query(
+      collection(db, 'attendance'), 
+      where('classId', '==', user.classId),
+      orderBy('submittedAt', 'desc'),
+      limit(20)
+    );
+    const unsubA = onSnapshot(qA, (snap) => {
+      const allAttendance = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // Filter for the specific student
+      const userAttendance = allAttendance.filter((record: any) => 
+        record.records.some((r: any) => r.studentId === user.id && (r.status === 'absent' || r.status === 'late'))
+      );
+      setStudentAttendance(userAttendance);
+    });
+
     return () => {
       unsubL();
       unsubE();
       unsubN();
       unsubM();
+      unsubA();
     };
   }, [user.classId]);
 
   const stats = [
     { label: 'دروسي', value: `${studentLessons.length} درس`, icon: <BookOpen />, color: 'bg-emerald-50 text-emerald-600' },
     { label: 'الامتحانات', value: `${studentExams.length} امتحان`, icon: <FileText />, color: 'bg-orange-50 text-orange-600' },
-    { label: 'المستجدات', value: `${studentNews.length} إعلان`, icon: <Bell />, color: 'bg-blue-50 text-blue-600' },
+    { label: 'الغيابات', value: `${studentAttendance.filter(a => a.records.find((r: any) => r.studentId === user.id && r.status === 'absent')).length} غياب`, icon: <XCircle size={24} />, color: 'bg-red-50 text-red-600' },
     { label: 'الرسائل', value: `${studentMessages.length} رسالة`, icon: <MessageSquare />, color: 'bg-indigo-50 text-indigo-600' },
   ];
 
@@ -278,6 +297,66 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                 لا توجد امتحانات مبرمجة حالياً
               </div>
             )}
+          </div>
+
+          <div className="flex items-center justify-between mt-8">
+            <h3 className="text-lg font-bold text-slate-800">تتبع الغيابات والتأخرات</h3>
+          </div>
+          <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden card-shadow">
+             <div className="p-0">
+                <table className="w-full text-right">
+                   <thead className="bg-slate-50 border-b border-slate-100">
+                      <tr>
+                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">اليوم</th>
+                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الحصة</th>
+                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الحالة</th>
+                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الأستاذ</th>
+                      </tr>
+                   </thead>
+                   <tbody className="divide-y divide-slate-50">
+                      {studentAttendance.map((record) => {
+                        const myRecord = record.records.find((r: any) => r.studentId === user.id);
+                        return (
+                          <tr key={record.id} className="hover:bg-slate-50/50 transition-colors">
+                             <td className="px-6 py-4">
+                                <div className="text-sm font-bold text-slate-800">{record.date}</div>
+                             </td>
+                             <td className="px-6 py-4">
+                                <div className="text-xs font-medium text-slate-500">
+                                   {record.session === 'morning_1' ? 'الحصة 1 ص' : 
+                                    record.session === 'morning_2' ? 'الحصة 2 ص' : 
+                                    record.session === 'afternoon_1' ? 'الحصة 3 م' : 'الحصة 4 م'}
+                                </div>
+                             </td>
+                             <td className="px-6 py-4">
+                                {myRecord?.status === 'absent' ? (
+                                  <span className="flex items-center gap-1.5 text-red-600 text-xs font-black">
+                                     <XCircle size={14} />
+                                     <span>غياب</span>
+                                  </span>
+                                ) : (
+                                  <span className="flex items-center gap-1.5 text-amber-600 text-xs font-black">
+                                     <AlertCircle size={14} />
+                                     <span>تأخر</span>
+                                  </span>
+                                )}
+                             </td>
+                             <td className="px-6 py-4 text-xs text-slate-400">
+                                {record.teacherName}
+                             </td>
+                          </tr>
+                        );
+                      })}
+                      {studentAttendance.length === 0 && (
+                        <tr>
+                           <td colSpan={4} className="px-6 py-10 text-center text-slate-300 text-sm italic">
+                              لا توجد سجلات غياب مسجلة لك حالياً
+                           </td>
+                        </tr>
+                      )}
+                   </tbody>
+                </table>
+             </div>
           </div>
         </div>
 

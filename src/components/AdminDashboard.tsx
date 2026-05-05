@@ -7,14 +7,15 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
-import { collection, addDoc, getDocs, updateDoc, doc, deleteDoc, query, where, writeBatch } from 'firebase/firestore';
+import { collection, addDoc, getDocs, updateDoc, doc, deleteDoc, query, where, writeBatch, orderBy, limit } from 'firebase/firestore';
 import { printStudentList } from '../lib/printUtils';
 
-export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'students' | 'classes' | 'dashboard' | 'residency' | 'admin-stats' }) {
-  const [activeTab, setActiveTab] = useState<'teachers' | 'students' | 'classes' | 'dashboard' | 'residency' | 'admin-stats'>(initialTab || 'dashboard');
+export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'students' | 'classes' | 'dashboard' | 'residency' | 'admin-stats' | 'attendance' }) {
+  const [activeTab, setActiveTab] = useState<'teachers' | 'students' | 'classes' | 'dashboard' | 'residency' | 'admin-stats' | 'attendance'>(initialTab || 'dashboard');
   const [teachers, setTeachers] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
   const [classes, setClasses] = useState<any[]>([]);
+  const [attendanceLogs, setAttendanceLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [importData, setImportData] = useState('');
@@ -40,27 +41,48 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
 
   const fetchData = async () => {
     setLoading(true);
+    const adminId = auth.currentUser?.uid;
+    if (!adminId) {
+      setLoading(false);
+      return;
+    }
+
     try {
       // Always fetch classes to populate dropdowns and stats
-      const snapClasses = await getDocs(collection(db, 'classes'));
+      const qC = query(collection(db, 'classes'), where('adminId', '==', adminId));
+      const snapClasses = await getDocs(qC);
       const fetchedClasses = snapClasses.docs.map(d => ({ id: d.id, ...d.data() }));
       setClasses(fetchedClasses);
 
       // If on dashboard or admin-stats, we need counts for all
-      if (activeTab === 'dashboard' || activeTab === 'admin-stats') {
-        const qT = query(collection(db, 'users'), where('role', '==', 'teacher'));
+      if (activeTab === 'dashboard' || activeTab === 'admin-stats' || activeTab === 'attendance') {
+        const qT = query(collection(db, 'users'), where('role', '==', 'teacher'), where('adminId', '==', adminId));
         const snapT = await getDocs(qT);
-        const teachersData = snapT.docs.map(d => ({ id: d.id, ...d.data() }));
-        setTeachers(teachersData);
+        const teachersData = snapT.docs
+          .map(d => ({ id: d.id, ...d.data() } as any))
+          .filter(d => !d.docId); // Filter out shadow documents from old auth system
+        
+        // Ensure uniqueness
+        const uniqueT = Array.from(new Map(teachersData.map(item => [item.id, item])).values());
+        setTeachers(uniqueT);
 
-        const qS = query(collection(db, 'users'), where('role', '==', 'student'));
+        const qS = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId));
         const snapS = await getDocs(qS);
-        const studentsData = snapS.docs.map(d => ({ id: d.id, ...d.data() }));
-        setStudents(studentsData);
+        const studentsData = snapS.docs
+          .map(d => ({ id: d.id, ...d.data() } as any))
+          .filter(d => !d.docId);
+        
+        const uniqueS = Array.from(new Map(studentsData.map(item => [item.id, item])).values());
+        setStudents(uniqueS);
+
+        if (activeTab === 'attendance') {
+          const snapA = await getDocs(query(collection(db, 'attendance'), where('adminId', '==', adminId), orderBy('submittedAt', 'desc'), limit(50)));
+          setAttendanceLogs(snapA.docs.map(d => ({ id: d.id, ...d.data() })));
+        }
 
         if (activeTab === 'admin-stats') {
-          const snapL = await getDocs(collection(db, 'lessons'));
-          const snapE = await getDocs(collection(db, 'exams'));
+          const snapL = await getDocs(query(collection(db, 'lessons'), where('adminId', '==', adminId)));
+          const snapE = await getDocs(query(collection(db, 'exams'), where('adminId', '==', adminId)));
           
           const now = new Date().getTime();
           const onlineTeachers = teachersData.filter((t: any) => t.lastActive && (now - new Date(t.lastActive).getTime()) < 600000).length;
@@ -74,15 +96,21 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
           });
         }
       } else if (activeTab === 'teachers' || activeTab === 'classes') {
-        const q = query(collection(db, 'users'), where('role', '==', 'teacher'));
+        const q = query(collection(db, 'users'), where('role', '==', 'teacher'), where('adminId', '==', adminId));
         const snap = await getDocs(q);
-        setTeachers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        const teachersData = snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as any))
+          .filter(d => !d.docId);
+        setTeachers(Array.from(new Map(teachersData.map(item => [item.id, item])).values()));
       }
       
       if (activeTab === 'students' || activeTab === 'classes') {
-        const q = query(collection(db, 'users'), where('role', '==', 'student'));
+        const q = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId));
         const snap = await getDocs(q);
-        setStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        const studentsData = snap.docs
+          .map(d => ({ id: d.id, ...d.data() } as any))
+          .filter(d => !d.docId);
+        setStudents(Array.from(new Map(studentsData.map(item => [item.id, item])).values()));
       }
       // No need for separate classes fetch as it's done at the top now
     } catch (error) {
@@ -91,10 +119,16 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
     setLoading(false);
   };
 
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   const handleAddTeacher = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+
     const f = new FormData(e.currentTarget);
     const name = f.get('name') as string;
+    const username = (f.get('username') as string)?.trim().toLowerCase();
     const email = f.get('email') as string;
     const subject = f.get('subject') as string;
     const phone = f.get('phone') as string;
@@ -105,6 +139,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         
         await updateDoc(doc(db, 'users', editingTeacher.id), {
           name,
+          username,
           email,
           subject,
           phone,
@@ -114,36 +149,56 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         setEditingTeacher(null);
       } else {
         const assignedClasses = Array.from(f.getAll('assignedClasses')) as string[];
+        const initialPassword = username; // Password is the username as requested
+        
         await addDoc(collection(db, 'users'), {
           name,
+          username,
           email,
           subject,
           phone,
           role: 'teacher',
+          adminId: auth.currentUser?.uid,
           assignedClasses,
+          initialPassword,
           createdAt: new Date().toISOString()
         });
       }
-      fetchData();
+      await fetchData();
       (e.target as HTMLFormElement).reset();
+      alert(editingTeacher ? "تم تحديث بيانات الأستاذ بنجاح" : "تم إضافة الأستاذ بنجاح");
     } catch (error) {
-      alert("Error saving teacher");
+      console.error("Error saving teacher:", error);
+      try {
+        handleFirestoreError(error, OperationType.WRITE, 'users');
+      } catch (e) {
+        // Already logged by handleFirestoreError
+      }
+      alert("حدث خطأ أثناء حفظ بيانات الأستاذ. يرجى المحاولة مرة أخرى.");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleAddClass = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
     const f = new FormData(e.currentTarget);
     try {
       await addDoc(collection(db, 'classes'), {
         name: f.get('name'),
         teacherId: '',
-        teacherName: 'غير محدد'
+        teacherName: 'غير محدد',
+        adminId: auth.currentUser?.uid
       });
-      fetchData();
+      await fetchData();
       (e.target as HTMLFormElement).reset();
     } catch (error) {
-      alert("Error adding class");
+      console.error("Error adding class:", error);
+      alert("حدث خطأ أثناء إضافة القسم");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -197,12 +252,13 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         await addDoc(collection(db, 'users'), {
           name, firstName, lastName, birthPlace, massarId, gender, birthDate, classId, className, phone,
           role: 'student',
+          adminId: auth.currentUser?.uid,
           createdAt: new Date().toISOString(),
           tempPassword: Math.random().toString(36).slice(-8)
         });
       }
       setEditingStudent(null);
-      fetchData();
+      await fetchData();
       (e.target as HTMLFormElement).reset();
     } catch (e) {
       console.error("Error saving student:", e);
@@ -213,8 +269,9 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
   const handleDeleteAllStudents = async () => {
     if (confirm("هل أنت متأكد من حذف جميع سجلات التلاميذ؟ لا يمكن التراجع عن هذه الخطوة.")) {
       setLoading(true);
+      const adminId = auth.currentUser?.uid;
       try {
-        const q = query(collection(db, 'users'), where('role', '==', 'student'));
+        const q = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId));
         const snap = await getDocs(q);
         
         if (snap.empty) {
@@ -252,9 +309,10 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
   const handleImportStudents = async () => {
     const lines = importData.split('\n').filter(l => l.trim());
     setLoading(true);
+    const adminId = auth.currentUser?.uid;
     
     // Fetch existing students for lookup
-    const existingSnap = await getDocs(query(collection(db, 'users'), where('role', '==', 'student')));
+    const existingSnap = await getDocs(query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId)));
     const existingMap = new Map();
     existingSnap.docs.forEach(d => {
       const data = d.data();
@@ -323,7 +381,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
             // Classes
             let sC;
             try {
-              sC = await getDocs(collection(db, 'classes'));
+              sC = await getDocs(query(collection(db, 'classes'), where('adminId', '==', auth.currentUser?.uid)));
             } catch (e) {
               handleFirestoreError(e, OperationType.LIST, 'classes');
               return;
@@ -353,7 +411,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
             }
 
             // Reset Teachers
-            const qT = query(collection(db, 'users'), where('role', '==', 'teacher'));
+            const qT = query(collection(db, 'users'), where('role', '==', 'teacher'), where('adminId', '==', auth.currentUser?.uid));
             let sT;
             try {
               sT = await getDocs(qT);
@@ -392,7 +450,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         await cleanUp();
         
         // Fetch existing students to preserve their passwords
-        const existingStudentsQuery = query(collection(db, 'users'), where('role', '==', 'student'));
+        const existingStudentsQuery = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', auth.currentUser?.uid));
         const existingStudentsSnap = await getDocs(existingStudentsQuery);
         const existingStudentsMap = new Map();
         existingStudentsSnap.docs.forEach(doc => {
@@ -471,7 +529,8 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                   newClassRef = await addDoc(collection(db, 'classes'), {
                     name: targetClassName,
                     teacherId: '',
-                    teacherName: 'غير محدد'
+                    teacherName: 'غير محدد',
+                    adminId: auth.currentUser?.uid
                   });
                 } catch (e) {
                   handleFirestoreError(e, OperationType.WRITE, 'classes');
@@ -495,6 +554,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                 className: targetClassName,
                 classId: classId,
                 role: 'student',
+                adminId: auth.currentUser?.uid,
                 updatedAt: new Date().toISOString()
               };
 
@@ -554,14 +614,36 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
     return res;
   };
 
+  const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean, type: 'user' | 'class', id: string, name?: string }>({
+    isOpen: false,
+    type: 'user',
+    id: ''
+  });
+
+  const handleDeleteUser = async (id: string, name?: string) => {
+    setDeleteConfirm({ isOpen: true, type: 'user', id, name });
+  };
+
   const handleDeleteClass = async (id: string) => {
-    if (confirm("هل أنت متأكد من حذف هذا القسم؟ سيتم إلغاء تعيينه من جميع التلاميذ المرتبطين به.")) {
-      setLoading(true);
-      try {
-        // 1. Delete the class document
+    setDeleteConfirm({ isOpen: true, type: 'class', id });
+  };
+
+  const confirmDelete = async () => {
+    const { type, id } = deleteConfirm;
+    setDeleteConfirm(prev => ({ ...prev, isOpen: false }));
+    setLoading(true);
+
+    try {
+      if (type === 'user') {
+        await deleteDoc(doc(db, 'users', id));
+        if (editingTeacher?.id === id) setEditingTeacher(null);
+        if (editingStudent?.id === id) setEditingStudent(null);
+        await fetchData();
+      } else {
+        // Delete the class logic
         await deleteDoc(doc(db, 'classes', id));
         
-        // 2. Clear this class assignment from all students
+        // Clear this class assignment from all students
         const q = query(collection(db, 'users'), where('classId', '==', id));
         const snap = await getDocs(q);
         
@@ -580,7 +662,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
           if (count > 0) await batch.commit();
         }
 
-        // 3. Clear this class from teachers who were assigned to it
+        // Clear this class from teachers who were assigned to it
         const qT = query(collection(db, 'users'), where('role', '==', 'teacher'));
         const snapT = await getDocs(qT);
         for (const teacherDoc of snapT.docs) {
@@ -593,28 +675,60 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         }
 
         await fetchData();
-        alert("تم حذف القسم وتحديث بيانات التلاميذ والأساتذة بنجاح");
-      } catch (e) {
-        console.error("Delete Class Error:", e);
-        alert("تعذر حذف القسم");
+        alert("تم حذف القسم بنجاح");
       }
+    } catch (e) {
+      console.error("Delete error:", e);
+      alert("حدث خطأ أثناء الحذف. يرجى المحاولة مرة أخرى.");
+    } finally {
       setLoading(false);
-    }
-  };
-
-  const handleDeleteUser = async (id: string) => {
-    if (confirm("هل أنت متأكد من حذف هذا الحساب؟")) {
-      try {
-        await deleteDoc(doc(db, 'users', id));
-        fetchData();
-      } catch (e) {
-        alert("تعذر الحذف");
-      }
     }
   };
 
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 text-right" dir="rtl">
+      {/* Delete Confirmation Modal */}
+      <AnimatePresence>
+        {deleteConfirm.isOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-slate-900/60 backdrop-blur-md">
+            <motion.div 
+              initial={{ scale: 0.9, opacity: 0 }} 
+              animate={{ scale: 1, opacity: 1 }} 
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="bg-white rounded-[40px] w-full max-w-md p-10 card-shadow shadow-2xl relative overflow-hidden text-center"
+            >
+              <div className="absolute top-0 right-0 w-32 h-32 bg-red-50 rounded-full -mr-16 -mt-16 opacity-50" />
+              
+              <div className="w-20 h-20 bg-red-100 rounded-3xl flex items-center justify-center text-red-600 mx-auto mb-6 relative">
+                <Trash2 size={40} />
+              </div>
+
+              <h2 className="text-2xl font-black text-slate-900 mb-2 relative">هل أنت متأكد؟</h2>
+              <p className="text-slate-500 mb-8 relative font-medium leading-relaxed">
+                {deleteConfirm.type === 'user' 
+                  ? `أنت على وشك حذف حساب ${deleteConfirm.name || 'هذا المستخدم'} نهائياً. لا يمكن التراجع عن هذا الإجراء.`
+                  : "سيتم حذف هذا القسم وتحديث بيانات جميع التلاميذ والأساتذة المرتبطين به."}
+              </p>
+              
+              <div className="flex gap-4 relative">
+                <button 
+                  onClick={confirmDelete}
+                  className="flex-1 px-6 py-4 bg-red-600 text-white rounded-2xl font-bold hover:bg-red-700 transition-all shadow-lg shadow-red-600/20"
+                >
+                  حذف نهائي
+                </button>
+                <button 
+                  onClick={() => setDeleteConfirm(prev => ({ ...prev, isOpen: false }))}
+                  className="flex-1 px-6 py-4 bg-slate-100 text-slate-600 rounded-2xl font-bold hover:bg-slate-200 transition-all"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* Password Management Modal */}
       <AnimatePresence>
         {pwdModal.isOpen && (
@@ -696,10 +810,83 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
           <button onClick={() => setActiveTab('teachers')} className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === 'teachers' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الأساتذة</button>
           <button onClick={() => setActiveTab('students')} className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === 'students' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>التلاميذ</button>
           <button onClick={() => setActiveTab('classes')} className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === 'classes' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الأقسام</button>
+          <button onClick={() => setActiveTab('attendance')} className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === 'attendance' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الغيابات</button>
           <button onClick={() => setActiveTab('admin-stats')} className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === 'admin-stats' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الإحصائيات</button>
           <button onClick={() => setActiveTab('residency')} className={`px-4 py-2 rounded-xl text-sm font-bold transition-all ${activeTab === 'residency' ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20' : 'text-slate-400'}`}>الإقامة</button>
         </div>
       </div>
+
+      {activeTab === 'attendance' && (
+        <div className="space-y-6">
+           <div className="bg-white rounded-[40px] shadow-sm border border-slate-100 overflow-hidden">
+              <div className="p-6 border-b border-slate-50 flex items-center justify-between">
+                 <h2 className="text-xl font-bold text-slate-800">سجل الغيابات والتأخرات</h2>
+                 <div className="text-xs text-slate-400 font-bold">آخر 50 تقرير مرسل</div>
+              </div>
+              <div className="overflow-x-auto">
+                 <table className="w-full text-right">
+                    <thead className="bg-slate-50 border-b border-slate-100">
+                       <tr>
+                          <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">التاريخ والفترة</th>
+                          <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">القسم</th>
+                          <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الأستاذ</th>
+                          <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الإحصائيات</th>
+                          <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">التفاصيل</th>
+                       </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-50">
+                       {attendanceLogs.map((log, idx) => {
+                         const absents = log.records?.filter((r: any) => r.status === 'absent').length || 0;
+                         const lates = log.records?.filter((r: any) => r.status === 'late').length || 0;
+                         return (
+                           <tr key={`${log.id}-${idx}`} className="hover:bg-slate-50/50 transition-colors">
+                              <td className="px-6 py-5">
+                                 <div className="text-sm font-bold text-slate-800">{log.date}</div>
+                                 <div className="text-[10px] text-slate-400">
+                                   {log.session === 'morning_1' ? 'الحصة 1 ص' : 
+                                    log.session === 'morning_2' ? 'الحصة 2 ص' : 
+                                    log.session === 'afternoon_1' ? 'الحصة 3 م' : 'الحصة 4 م'}
+                                 </div>
+                              </td>
+                              <td className="px-6 py-5">
+                                 <div className="text-sm font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-lg inline-block">{log.className}</div>
+                              </td>
+                              <td className="px-6 py-5">
+                                 <div className="text-sm font-bold text-slate-800">{log.teacherName}</div>
+                              </td>
+                              <td className="px-6 py-5 text-xs">
+                                 <div className="flex gap-4">
+                                    <span className="text-red-500 font-bold">غياب: {absents}</span>
+                                    <span className="text-amber-500 font-bold">تأخر: {lates}</span>
+                                 </div>
+                              </td>
+                              <td className="px-6 py-5">
+                                 <button 
+                                   onClick={() => {
+                                     // Modal for details could be added
+                                     alert(JSON.stringify(log.records, null, 2));
+                                   }}
+                                   className="text-xs font-bold text-blue-500 hover:underline"
+                                 >
+                                    عرض القائمة
+                                 </button>
+                              </td>
+                           </tr>
+                         );
+                       })}
+                       {attendanceLogs.length === 0 && (
+                         <tr>
+                            <td colSpan={5} className="px-6 py-20 text-center text-slate-400 font-bold italic">
+                               لا توجد تقارير غياب مسجلة حالياً
+                            </td>
+                         </tr>
+                       )}
+                    </tbody>
+                 </table>
+              </div>
+           </div>
+        </div>
+      )}
 
       {activeTab === 'dashboard' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -750,8 +937,12 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                     <input name="name" required defaultValue={editingTeacher?.name || ''} key={editingTeacher?.id || 'new'} placeholder="اسم الأستاذ" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
                   </div>
                   <div className="space-y-2">
-                    <label className="text-xs font-bold text-slate-400 mr-2">البريد الإلكتروني</label>
-                    <input name="email" type="email" required defaultValue={editingTeacher?.email || ''} key={editingTeacher?.id ? `email-${editingTeacher.id}` : 'email-new'} placeholder="البريد الإلكتروني" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                    <label className="text-xs font-bold text-slate-400 mr-2">اسم المستخدم (للدخول)</label>
+                    <input name="username" required defaultValue={editingTeacher?.username || ''} key={editingTeacher?.id ? `username-${editingTeacher.id}` : 'username-new'} placeholder="اسم المستخدم" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-400 mr-2">البريد الإلكتروني (اختياري)</label>
+                    <input name="email" type="email" defaultValue={editingTeacher?.email || ''} key={editingTeacher?.id ? `email-${editingTeacher.id}` : 'email-new'} placeholder="البريد الإلكتروني" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
                   </div>
                   
                   <div className="space-y-2">
@@ -766,8 +957,8 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                   
                   <div className="space-y-2">
                     <div className="grid grid-cols-2 gap-2 bg-slate-50 p-4 rounded-2xl max-h-40 overflow-y-auto">
-                      {classes.map(c => (
-                        <label key={c.id} className="flex items-center gap-2 p-2 hover:bg-white rounded-xl transition-colors cursor-pointer">
+                      {classes.map((c, idx) => (
+                        <label key={`${c.id}-${idx}`} className="flex items-center gap-2 p-2 hover:bg-white rounded-xl transition-colors cursor-pointer">
                           <input 
                             type="checkbox" 
                             name="assignedClasses" 
@@ -782,9 +973,33 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                     </div>
                   </div>
 
-                  <button type="submit" className="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold shadow-lg shadow-blue-600/20">
-                    {editingTeacher ? 'حفظ التعديلات' : 'تأكيد الإضافة'}
-                  </button>
+                  <div className="flex flex-col gap-3">
+                    <button 
+                      type="submit" 
+                      disabled={isSubmitting}
+                      className={`w-full py-4 text-white rounded-2xl font-bold shadow-lg transition-all ${isSubmitting ? 'bg-slate-400 cursor-not-allowed' : 'bg-blue-600 shadow-blue-600/20 hover:bg-blue-700'}`}
+                    >
+                      {isSubmitting ? (
+                        <div className="flex items-center justify-center gap-2">
+                          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                          جاري الحفظ...
+                        </div>
+                      ) : (
+                        editingTeacher ? 'حفظ التعديلات' : 'تأكيد الإضافة'
+                      )}
+                    </button>
+
+                    {editingTeacher && (
+                      <button 
+                        type="button"
+                        onClick={() => handleDeleteUser(editingTeacher.id, editingTeacher.name)}
+                        className="w-full py-4 bg-red-50 text-red-600 rounded-2xl font-bold hover:bg-red-100 transition-all flex items-center justify-center gap-2 border border-red-100"
+                      >
+                        <Trash2 size={18} />
+                        حذف الأستاذ نهائياً
+                      </button>
+                    )}
+                  </div>
                 </form>
               </div>
             </div>
@@ -795,21 +1010,22 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                     <tr>
                       <th className="px-6 py-4 text-right">الأستاذ</th>
                       <th className="px-6 py-4 text-right">المادة</th>
+                      <th className="px-6 py-4 text-right">اسم المستخدم</th>
                       <th className="px-6 py-4 text-right">البريد الإلكتروني</th>
                       <th className="px-6 py-4 text-right">كلمة المرور</th>
-                      <th className="px-6 py-4 text-center">الإجراءات</th>
+                      <th className="px-6 py-4 text-center min-w-[200px]">الإجراءات والتحكم</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {teachers.map(t => (
+                    {teachers.map((t) => (
                       <tr key={t.id} className="hover:bg-slate-50 transition-colors group">
                         <td className="px-6 py-4">
                           <div className="font-bold text-slate-900">{t.name}</div>
                           <div className="flex flex-wrap gap-1 mt-1">
-                            {(t.assignedClasses || []).map((cid: string) => {
+                            {(t.assignedClasses || []).map((cid: string, cidx: number) => {
                               const c = classes.find(c => c.id === cid);
                               return c ? (
-                                <span key={cid} className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded text-[9px] font-black">
+                                <span key={`${cid}-${cidx}`} className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded text-[9px] font-black">
                                   {c.name}
                                 </span>
                               ) : null;
@@ -821,6 +1037,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                              {t.subject || 'غير محدد'}
                           </span>
                         </td>
+                        <td className="px-6 py-4 text-sm font-bold text-slate-700">{t.username || '-'}</td>
                         <td className="px-6 py-4 text-sm text-slate-500">{t.email}</td>
                         <td className="px-6 py-4">
                           <button 
@@ -835,15 +1052,17 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                           <div className="flex items-center justify-center gap-2">
                             <button 
                               onClick={() => setEditingTeacher(t)}
-                              className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
+                              className="flex items-center gap-2 px-4 py-2.5 text-white bg-blue-600 hover:bg-blue-700 rounded-2xl transition-all text-xs font-black shadow-lg shadow-blue-600/20 active:scale-95"
                             >
-                              <Edit size={16} />
+                              <Edit size={14} />
+                              <span>تعديل</span>
                             </button>
                             <button 
-                              onClick={() => handleDeleteUser(t.id)}
-                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                              onClick={() => handleDeleteUser(t.id, t.name)}
+                              className="flex items-center gap-2 px-4 py-2.5 text-white bg-red-600 hover:bg-red-700 rounded-2xl transition-all text-xs font-black shadow-lg shadow-red-600/20 active:scale-95"
                             >
-                              <Trash2 size={16} />
+                              <Trash2 size={14} />
+                              <span>حذف</span>
                             </button>
                           </div>
                         </td>
@@ -865,7 +1084,20 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                 </h3>
                 <form className="space-y-4" onSubmit={handleAddClass}>
                   <input name="name" required placeholder="اسم القسم (مثال: 3/3)" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
-                  <button type="submit" className="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold shadow-lg shadow-blue-600/20">تأكيد القسم</button>
+                  <button 
+                    type="submit" 
+                    disabled={isSubmitting}
+                    className={`w-full py-4 text-white rounded-2xl font-bold shadow-lg transition-all ${isSubmitting ? 'bg-slate-400 cursor-not-allowed' : 'bg-blue-600 shadow-blue-600/20 hover:bg-blue-700'}`}
+                  >
+                    {isSubmitting ? (
+                      <div className="flex items-center justify-center gap-2">
+                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                        جاري الإضافة...
+                      </div>
+                    ) : (
+                      'تأكيد القسم'
+                    )}
+                  </button>
                 </form>
               </div>
            </div>
@@ -882,8 +1114,8 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {classes.map(c => (
-                      <tr key={c.id} className="hover:bg-slate-50 transition-colors group">
+                    {classes.map((c, idx) => (
+                      <tr key={`${c.id}-${idx}`} className="hover:bg-slate-50 transition-colors group">
                         <td className="px-6 py-4 font-bold text-slate-900">{c.name}</td>
                         <td className="px-6 py-4">
                            <span className="bg-slate-100 text-slate-600 px-3 py-1 rounded-full text-xs font-bold">
@@ -892,8 +1124,8 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex flex-wrap gap-2">
-                            {teachers.filter(t => t.assignedClasses?.includes(c.id)).map(teacher => (
-                              <div key={teacher.id} className="flex flex-col bg-slate-50 border border-slate-100 p-2 rounded-xl">
+                            {teachers.filter(t => t.assignedClasses?.includes(c.id)).map((teacher, idx) => (
+                              <div key={`${teacher.id}-${idx}`} className="flex flex-col bg-slate-50 border border-slate-100 p-2 rounded-xl">
                                 <span className="text-[10px] font-bold text-slate-900 leading-tight">{teacher.name}</span>
                                 <span className="text-[9px] text-blue-600 font-medium">{teacher.subject || 'بدون مادة'}</span>
                               </div>
@@ -934,9 +1166,10 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                             </button>
                             <button 
                               onClick={() => handleDeleteClass(c.id)}
-                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors border border-red-100"
+                              className="flex items-center gap-1 px-3 py-1.5 text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition-all text-[10px] font-bold border border-red-100"
                             >
-                              <Trash2 size={16} />
+                              <Trash2 size={14} />
+                              <span>حذف القسم</span>
                             </button>
                           </div>
                         </td>
@@ -1016,11 +1249,11 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                       .filter(t => t.lastActive)
                       .sort((a, b) => new Date(b.lastActive).getTime() - new Date(a.lastActive).getTime())
                       .slice(0, 5)
-                      .map(t => {
+                      .map((t, idx) => {
                         const lastActive = new Date(t.lastActive).getTime();
                         const isOnline = (new Date().getTime() - lastActive) < 600000;
                         return (
-                          <div key={t.id} className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl">
+                          <div key={`${t.id}-${idx}`} className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl">
                              <div className="flex items-center gap-3">
                                 <div className={`w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
                                 <div>
@@ -1233,11 +1466,11 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                     {students
                       .filter(s => classFilter === 'all' || s.classId === classFilter)
                       .map((s, idx) => (
-                      <tr key={s.id} className="hover:bg-slate-50 transition-colors group">
+                      <tr key={`${s.id}-${idx}`} className="hover:bg-slate-50 transition-colors group">
                         <td className="px-6 py-4 text-center font-bold text-slate-300">{idx + 1}</td>
                         <td className="px-6 py-4 text-xs text-slate-500 font-mono">{s.massarId || '---'}</td>
                         <td className="px-6 py-4 font-bold text-slate-900">{s.lastName || s.name?.split(' ')[0] || '---'}</td>
-                        <td className="px-6 py-4 font-bold text-slate-900">{s.firstName || s.name?.split(' ').slice(1).join(' ') || '---'}</td>
+                        <td className="px-6 py-4 font-bold text-slate-900">{s.firstName || s.name?.split(' ')?.slice(1).join(' ') || '---'}</td>
                         <td className="px-6 py-4 text-center">
                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${s.gender === 'إناث' || s.gender === 'أنثى' ? 'bg-pink-50 text-pink-600' : 'bg-blue-50 text-blue-600'}`}>
                               {s.gender || '---'}
@@ -1256,13 +1489,13 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                           </div>
                         </td>
                         <td className="px-6 py-4 text-center">
-                          <div className="flex items-center justify-center gap-2 translate-x-2 group-hover:translate-x-0 transition-transform">
+                          <div className="flex items-center justify-center gap-2">
                             {s.phone && (
                               <a 
                                 href={`https://wa.me/${s.phone.replace(/\s+/g, '')}`} 
                                 target="_blank" 
                                 rel="noreferrer"
-                                className="p-2 text-emerald-500 hover:bg-emerald-50 rounded-lg transition-colors border border-transparent hover:border-emerald-100" 
+                                className="p-2 text-emerald-600 bg-emerald-50 hover:bg-emerald-600 hover:text-white rounded-lg transition-all border border-emerald-100" 
                                 title="مراسلة عبر واتساب"
                               >
                                 <svg className="w-4 h-4 fill-current" viewBox="0 0 24 24">
@@ -1272,15 +1505,17 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                             )}
                             <button 
                               onClick={() => setEditingStudent(s)}
-                              className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors border border-transparent hover:border-blue-100"
+                              className="flex items-center gap-2 px-3 py-2 text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-all text-[10px] font-black shadow-lg shadow-blue-600/20 active:scale-95"
                             >
-                              <Edit size={16} />
+                              <Edit size={14} />
+                              <span>تعديل</span>
                             </button>
                             <button 
-                              onClick={() => handleDeleteUser(s.id)}
-                              className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-100"
+                              onClick={() => handleDeleteUser(s.id, (s.firstName || '') + ' ' + (s.lastName || ''))}
+                              className="flex items-center gap-2 px-3 py-2 text-white bg-red-600 hover:bg-red-700 rounded-xl transition-all text-[10px] font-black shadow-lg shadow-red-600/20 active:scale-95"
                             >
-                              <Trash2 size={16} />
+                              <Trash2 size={14} />
+                              <span>حذف</span>
                             </button>
                           </div>
                         </td>

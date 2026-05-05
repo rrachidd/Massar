@@ -1,174 +1,127 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // -------------------------------------------------------------------------
-    // 0. GLOBAL SAFETY NET
-    // -------------------------------------------------------------------------
+    // ---------------------------------------------------------
+    // 1. GLOBALS & HELPERS
+    // ---------------------------------------------------------
+    
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // -------------------------------------------------------------------------
-    // 1. GLOBAL HELPERS
-    // -------------------------------------------------------------------------
-    function isSignedIn() { return request.auth != null; }
-    function isEmailVerified() { return request.auth.token.email_verified == true; }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isEmailVerified() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true || 
+        request.auth.token.email.lower().endsWith('@pseudo.com')
+      );
+    }
+
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
     
     function isValidId(id) { 
-      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
     }
 
-    // Role checks
+    // Auth tokens never contain custom claims in this environment.
+    // We must look up roles from the mirror document at /users/{uid}
     function getUserData(uid) {
-      return get(/databases/$(database)/documents/users/$(uid)).data;
+      let path = /databases/$(database)/documents/users/$(uid);
+      return exists(path) ? get(path).data : {};
     }
 
-    function isAdmin() { 
+    function isPseudoOwner(userId) {
       return isSignedIn() && (
-        request.auth.token.get('email', '').toLowerCase() == 'rrachidv4@gmail.com' || 
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         getUserData(request.auth.uid).get('role', '') == 'admin')
+        request.auth.token.email == 'teacher-' + userId + '@pseudo.com' ||
+        request.auth.token.email == 'student-' + userId + '@pseudo.com'
       );
     }
 
-    function isTeacher(uid) {
+    function isRole(role) {
+      // Check both the auth document (mirror) and system admin email
       return isSignedIn() && (
-        isAdmin() ||
-        (exists(/databases/$(database)/documents/users/$(uid)) && 
-         getUserData(uid).get('role', '') == 'teacher')
+        request.auth.token.email == 'rrachidv4@gmail.com' ||
+        getUserData(request.auth.uid).get('role', '') == role
       );
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && (
-        request.auth.uid == userId || 
-        isAdmin() ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('docId', '') == userId)
-      );
+    // ---------------------------------------------------------
+    // 2. ENTITY VALIDATION HELPERS
+    // ---------------------------------------------------------
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['name', 'role', 'createdAt']) &&
+             data.name is string && data.name.size() <= 100 &&
+             data.role in ['admin', 'teacher', 'student'];
     }
 
-    // -------------------------------------------------------------------------
-    // 2. USERS COLLECTION
-    // -------------------------------------------------------------------------
+    // ---------------------------------------------------------
+    // 3. COLLECTIONS
+    // ---------------------------------------------------------
+
     match /users/{userId} {
-      function isValidUser(data) {
-        return data.keys().hasAll(['name', 'role', 'createdAt']) &&
-               data.role in ['admin', 'teacher', 'student'];
-      }
+      // Allow reading users for login flow and profile identification
+      allow get: if true;
+      allow list: if true;
 
-      // Read permissions
-      allow get: if isSignedIn();
-      allow list: if isSignedIn();
+      allow create: if isSignedIn();
       
-      // Write permissions - Allow users to manage their own profile document
-      allow create, update: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow delete: if isAdmin();
+      allow update: if isSignedIn() && (
+        request.auth.uid == userId || 
+        isRole('admin') ||
+        existing().get('authUid', '') == request.auth.uid ||
+        isPseudoOwner(userId)
+      );
+
+      allow delete: if isRole('admin') || request.auth.token.email == 'rrachidv4@gmail.com';
     }
 
-    // -------------------------------------------------------------------------
-    // 3. CLASSES COLLECTION
-    // -------------------------------------------------------------------------
     match /classes/{classId} {
       allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if isRole('admin') || isRole('teacher');
     }
 
-    // -------------------------------------------------------------------------
-    // 4. LESSONS & EXAMS
-    // -------------------------------------------------------------------------
     match /lessons/{lessonId} {
-      function isValidLesson(data) {
-        return data.keys().hasAll(['title', 'subject', 'teacherId', 'classId']) &&
-               data.title is string && data.title.size() <= 300 &&
-               data.subject is string && data.subject.size() <= 100 &&
-               isValidId(data.teacherId) &&
-               isOwner(data.teacherId) &&
-               (!data.keys().hasAll(['description']) || data.description is string) &&
-               (!data.keys().hasAll(['fileUrl']) || data.fileUrl is string) &&
-               (!data.keys().hasAll(['fileName']) || data.fileName is string) &&
-               (!data.keys().hasAll(['fileType']) || data.fileType is string) &&
-               (!data.keys().hasAll(['pdfUrl']) || data.pdfUrl is string) &&
-               (!data.keys().hasAll(['createdAt']) || data.createdAt == request.time);
-      }
-
       allow read: if isSignedIn();
-
-      allow create: if isSignedIn() && isEmailVerified() && isValidLesson(incoming()) && (isAdmin() || isTeacher(request.auth.uid));
-      allow update: if isSignedIn() && isEmailVerified() && (isAdmin() || isOwner(existing().get('teacherId', ''))) && isValidLesson(incoming());
-      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().get('teacherId', '')));
+      allow write: if isRole('admin') || isRole('teacher');
     }
 
     match /exams/{examId} {
-      function isValidExam(data) {
-        return data.keys().hasAll(['title', 'subject', 'teacherId', 'classId', 'date', 'type']) &&
-               data.title is string && data.title.size() <= 300 &&
-               data.subject is string && data.subject.size() <= 100 &&
-               isValidId(data.teacherId) &&
-               isOwner(data.teacherId) &&
-               data.type in ['file', 'quiz', 'ai_generated'] &&
-               (!data.keys().hasAll(['content']) || data.content is string) &&
-               (!data.keys().hasAll(['pdfUrl']) || data.pdfUrl is string) &&
-               (!data.keys().hasAll(['fileUrl']) || data.fileUrl is string) &&
-               (!data.keys().hasAll(['questions']) || data.questions is list) &&
-               (!data.keys().hasAll(['submissions']) || data.submissions is list) &&
-               (!data.keys().hasAll(['createdAt']) || data.createdAt == request.time) &&
-               (!data.keys().hasAll(['status']) || data.status is string);
-      }
-
       allow read: if isSignedIn();
-
-      allow create: if isSignedIn() && isEmailVerified() && isValidExam(incoming()) && (isAdmin() || isTeacher(request.auth.uid));
-      allow update: if isSignedIn() && isEmailVerified() && (isAdmin() || isOwner(existing().get('teacherId', ''))) && isValidExam(incoming());
-      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().get('teacherId', '')));
+      allow write: if isRole('admin') || isRole('teacher');
     }
 
     match /quiz_results/{resultId} {
-      function isValidResult(data) {
-        return data.keys().hasAll(['examId', 'studentId', 'score', 'totalQuestions', 'submittedAt']) &&
-               (request.auth.uid == data.studentId || isOwner(data.studentId));
-      }
-      allow read: if isSignedIn(); // Teachers and students can see results
-      allow create: if isSignedIn() && (isValidResult(incoming()) || isAdmin());
-      allow delete: if isAdmin();
+      allow read: if isSignedIn();
+      allow create: if isEmailVerified();
+      allow update, delete: if isRole('admin') || isRole('teacher');
     }
 
-    // -------------------------------------------------------------------------
-    // 5. ANNOUNCEMENTS
-    // -------------------------------------------------------------------------
     match /announcements/{id} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && (isAdmin() || isTeacher(request.auth.uid));
-      allow update: if isSignedIn() && (isAdmin() || isOwner(existing().authorId));
-      allow delete: if isSignedIn() && (isAdmin() || isOwner(existing().authorId));
+      allow write: if isRole('admin') || isRole('teacher');
     }
 
-    // -------------------------------------------------------------------------
-    // 6. MESSAGES
-    // -------------------------------------------------------------------------
-    match /messages/{messageId} {
-      function isValidMessage(data) {
-        return data.keys().hasAll(['senderId', 'receiverId', 'content', 'createdAt']) &&
-               isOwner(data.senderId) &&
-               data.content is string && data.content.size() <= 5000 &&
-               (!data.keys().hasAll(['chatId']) || data.chatId is string) &&
-               (!data.keys().hasAll(['senderName']) || data.senderName is string) &&
-               (!data.keys().hasAll(['read']) || data.read is bool);
-      }
-
-      allow read: if isSignedIn() && (isOwner(resource.data.senderId) || isOwner(resource.data.receiverId) || isAdmin());
-      allow create: if isSignedIn() && (isValidMessage(incoming()) || isAdmin());
-      allow delete: if isSignedIn() && (isAdmin() || isOwner(resource.data.senderId) || isOwner(resource.data.receiverId));
+    match /messages/{id} {
+      allow read: if isSignedIn() && (
+        resource.data.senderId == request.auth.uid || 
+        resource.data.receiverId == request.auth.uid
+      );
+      allow create: if isSignedIn();
     }
 
-    // -------------------------------------------------------------------------
-    // 7. SETTINGS
-    // -------------------------------------------------------------------------
+    match /attendance/{id} {
+      allow read: if isRole('admin') || isRole('teacher');
+      allow write: if isRole('admin') || isRole('teacher');
+    }
+
     match /settings/{id} {
       allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if isRole('admin') || request.auth.uid == id;
     }
   }
 }

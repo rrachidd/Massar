@@ -73,7 +73,7 @@ export function printStudentList(students: any[], className: string) {
               <tr>
                 <td style="text-align: center;">${idx + 1}</td>
                 <td>${s.lastName || s.name?.split(' ')[0] || '---'}</td>
-                <td>${s.firstName || s.name?.split(' ').slice(1).join(' ') || '---'}</td>
+                <td>${s.firstName || s.name?.split(' ')?.slice(1).join(' ') || '---'}</td>
                 <td style="text-align: center;" class="mono">${s.massarId || '---'}</td>
                 <td style="text-align: center;" class="mono">${s.tempPassword || '---'}</td>
               </tr>

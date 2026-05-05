@@ -22,7 +22,7 @@ export function MessagesManager({ user }: any) {
       if (!user?.id) return;
       try {
         if (user.role === 'admin') {
-          const snap = await getDocs(collection(db, 'classes'));
+          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.uid || user.id)));
           setTeacherClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
         } else if (user.role === 'teacher') {
           const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', user.email)));
@@ -31,7 +31,7 @@ export function MessagesManager({ user }: any) {
             const currentAssignedClasses = userData.assignedClasses || [];
             
             if (currentAssignedClasses.length > 0) {
-              const snapClasses = await getDocs(collection(db, 'classes'));
+              const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
               const fetchedClasses = snapClasses.docs
                 .map(d => ({ id: d.id, ...d.data() }))
                 .filter(c => currentAssignedClasses.includes(c.id));
@@ -53,25 +53,25 @@ export function MessagesManager({ user }: any) {
       setLoading(true);
       try {
         let q;
+        const adminId = user.adminId;
         if (user.role === 'teacher') {
           const assignedIds = teacherClasses.map(c => c.id);
           if (assignedIds.length > 0) {
              const filterIds = classFilter === 'all' ? assignedIds : [classFilter];
              // Firestore 'in' limit is 10, but teachers usually have < 10 classes. 
              // If more, we'd need to chunk.
-             q = query(collection(db, 'users'), where('role', '==', 'student'), where('classId', 'in', filterIds.slice(0, 10)));
+             q = query(collection(db, 'users'), where('adminId', '==', adminId), where('role', '==', 'student'), where('classId', 'in', filterIds.slice(0, 10)));
           } else {
              setContacts([]);
              setLoading(false);
              return;
           }
         } else if (user.role === 'admin') {
-          q = query(collection(db, 'users'), where('role', '==', 'student'));
+          q = query(collection(db, 'users'), where('adminId', '==', user.uid || user.id), where('role', '==', 'student'));
         } else {
           // Students see their teachers
-          const classDoc = await getDocs(query(collection(db, 'classes'), where('id', '==', user.classId)));
           // Actually, let's just show teachers who have this class in assignedClasses
-          q = query(collection(db, 'users'), where('role', '==', 'teacher'), where('assignedClasses', 'array-contains', user.classId));
+          q = query(collection(db, 'users'), where('adminId', '==', adminId), where('role', '==', 'teacher'), where('assignedClasses', 'array-contains', user.classId));
         }
 
         if (q) {
@@ -96,6 +96,7 @@ export function MessagesManager({ user }: any) {
 
     const q = query(
       collection(db, 'messages'),
+      where('adminId', '==', user.adminId),
       where('chatId', 'in', [`${user.id}_${selectedUser.id}`, `${selectedUser.id}_${user.id}`]),
       orderBy('createdAt', 'asc')
     );
@@ -134,6 +135,7 @@ export function MessagesManager({ user }: any) {
             senderName: user.name,
             receiverId: recipientId,
             chatId: `${user.id}_${recipientId}`,
+            adminId: user.adminId || '',
             content: newMessage,
             createdAt: serverTimestamp(),
             read: false
@@ -149,6 +151,7 @@ export function MessagesManager({ user }: any) {
           senderName: user.name,
           receiverId: selectedUser.id,
           chatId: `${user.id}_${selectedUser.id}`,
+          adminId: user.adminId || '',
           content: newMessage,
           createdAt: serverTimestamp(),
           read: false

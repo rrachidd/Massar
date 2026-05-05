@@ -5,7 +5,7 @@ import { AIExamGenerator } from './AIExamGenerator';
 import { db, storage, handleFirestoreError, OperationType } from '../lib/firebase';
 import { 
   collection, query, where, orderBy, onSnapshot, 
-  addDoc, deleteDoc, doc, getDocs, updateDoc, serverTimestamp 
+  getDoc, addDoc, deleteDoc, doc, getDocs, updateDoc, serverTimestamp 
 } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL, uploadBytes, deleteObject } from 'firebase/storage';
 
@@ -30,13 +30,14 @@ export function LessonManager({ user }: any) {
   useEffect(() => {
     if (!user?.id) return;
     let q;
+    const adminId = user.adminId;
     if (user.role === 'admin') {
-      q = query(collection(db, 'lessons'), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'lessons'), where('adminId', '==', user.uid || user.id), orderBy('createdAt', 'desc'));
     } else if (user.role === 'teacher') {
-      q = query(collection(db, 'lessons'), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'lessons'), where('adminId', '==', adminId), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
     } else {
       if (!user.classId) return;
-      q = query(collection(db, 'lessons'), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
+      q = query(collection(db, 'lessons'), where('adminId', '==', adminId), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
     }
 
     const unsubscribe = onSnapshot(q, (snap) => {
@@ -50,16 +51,20 @@ export function LessonManager({ user }: any) {
   }, [user.id, user.classId]);
 
   const fetchTeacherClasses = async () => {
-    if (!user?.email) return;
+    if (!user?.id) return;
     try {
       // Reload user profile to get latest assignedClasses
-      const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', user.email)));
-      if (!userSnap.empty) {
-        const userData = userSnap.docs[0].data();
+      const userDoc = await getDoc(doc(db, 'users', user.id));
+      if (userDoc.exists()) {
+        const userData = userDoc.data();
         const currentAssignedClasses = userData.assignedClasses || [];
         
         if (currentAssignedClasses.length > 0) {
-          const snapClasses = await getDocs(collection(db, 'classes'));
+          // Optimization: Only fetch classes for this admin
+          const snapClasses = await getDocs(query(
+            collection(db, 'classes'), 
+            where('adminId', '==', user.adminId || '')
+          ));
           const fetchedClasses = snapClasses.docs
             .map(d => ({ id: d.id, ...d.data() }))
             .filter(c => currentAssignedClasses.includes(c.id));
@@ -67,7 +72,7 @@ export function LessonManager({ user }: any) {
         }
       }
     } catch (e) {
-      handleFirestoreError(e, OperationType.LIST, 'users/classes');
+      handleFirestoreError(e, OperationType.LIST, 'classes');
     }
   };
 
@@ -250,6 +255,7 @@ export function LessonManager({ user }: any) {
         subject: f.get('subject'),
         classId: f.get('classId'),
         teacherId: user.id,
+        adminId: user.adminId || '',
         createdAt: serverTimestamp(),
         fileUrl,
         fileName,
@@ -429,8 +435,8 @@ export function LessonManager({ user }: any) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {lessonsList.map((lesson: any) => (
-                  <tr key={lesson.id} className="hover:bg-slate-50 transition-colors">
+                {lessonsList.map((lesson: any, idx: number) => (
+                  <tr key={`${lesson.id}-${idx}`} className="hover:bg-slate-50 transition-colors">
                     <td className="px-6 py-4">
                       <div className="font-bold text-slate-900">{lesson.title}</div>
                       <div className="text-xs text-slate-400 mt-1 truncate max-w-xs">{lesson.description}</div>
