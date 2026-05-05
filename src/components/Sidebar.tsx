@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   LayoutDashboard, BookOpen, FileText, Bell, 
   MessageSquare, Users, BarChart3, Settings, LogOut, User,
-  GraduationCap, Sparkles, Clock
+  GraduationCap, Sparkles, Clock, X
 } from 'lucide-react';
 import { User as UserType } from '../types';
 
@@ -11,9 +11,11 @@ interface SidebarProps {
   currentPage: string;
   setCurrentPage: (page: any) => void;
   onLogout: () => void;
+  isOpen?: boolean;
+  onClose?: () => void;
 }
 
-export function Sidebar({ user, currentPage, setCurrentPage, onLogout }: SidebarProps) {
+export function Sidebar({ user, currentPage, setCurrentPage, onLogout, isOpen, onClose }: SidebarProps) {
   const isTeacher = user.role === 'teacher';
   const isAdmin = user.role === 'admin';
 
@@ -48,16 +50,27 @@ export function Sidebar({ user, currentPage, setCurrentPage, onLogout }: Sidebar
   ];
 
   return (
-    <aside className={`w-64 flex flex-col fixed inset-y-0 right-0 z-50 transition-all ${isTeacher ? 'sidebar-gradient-teacher' : 'sidebar-gradient-student'}`}>
-      <div className="p-6 flex flex-col items-center">
-        <div className="w-16 h-16 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-sm mb-4">
-          <BookOpen className="text-white w-8 h-8" />
+    <>
+      <aside className={`
+        fixed inset-y-0 right-0 z-50 w-64 flex flex-col transition-transform duration-300 transform
+        ${isOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'}
+        ${isTeacher ? 'sidebar-gradient-teacher' : 'sidebar-gradient-student'}
+      `}>
+        <div className="p-6 flex flex-col items-center relative">
+          <button 
+            onClick={onClose}
+            className="lg:hidden absolute top-4 left-4 p-2 text-white/60 hover:text-white"
+          >
+            <X size={20} />
+          </button>
+          <div className="w-16 h-16 bg-white/20 rounded-2xl flex items-center justify-center backdrop-blur-sm mb-4">
+            <BookOpen className="text-white w-8 h-8" />
+          </div>
+          <h2 className="text-white font-bold text-lg text-center px-2">{user.name}</h2>
+          <p className="text-white/60 text-xs mt-1">
+            {isAdmin ? 'مدير المؤسسة' : isTeacher ? (user.subject || 'أستاذ') : (user.className || 'تلميذ')}
+          </p>
         </div>
-        <h2 className="text-white font-bold text-lg">{user.name}</h2>
-        <p className="text-white/60 text-xs">
-          {isAdmin ? 'مدير المؤسسة' : isTeacher ? (user.subject || 'أستاذ') : (user.className || 'تلميذ')}
-        </p>
-      </div>
 
       <nav className="flex-1 px-4 py-4 space-y-1">
         {menuItems.map((item) => (
@@ -94,5 +107,6 @@ export function Sidebar({ user, currentPage, setCurrentPage, onLogout }: Sidebar
         </button>
       </div>
     </aside>
+    </>
   );
 }

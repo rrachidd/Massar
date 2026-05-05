@@ -423,8 +423,8 @@ export function LessonManager({ user }: any) {
         )}
       </div>
 
-      <div className="bg-white rounded-3xl card-shadow border border-slate-100 overflow-hidden">
-        <table className="w-full text-right">
+      <div className="bg-white rounded-3xl card-shadow border border-slate-100 overflow-hidden overflow-x-auto">
+        <table className="w-full text-right min-w-[800px]">
               <thead className="bg-slate-50 text-slate-400 text-xs uppercase tracking-widest font-bold">
                 <tr>
                   <th className="px-6 py-4 text-right">الدرس</th>

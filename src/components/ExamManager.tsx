@@ -552,7 +552,8 @@ export function ExamManager({ user }: any) {
         </div>
 
         {activeTab === 'exams' ? (
-          <table className="w-full text-right">
+          <div className="overflow-x-auto no-scrollbar">
+            <table className="w-full text-right min-w-[900px]">
             <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase tracking-widest font-bold">
               <tr>
                 <th className="px-6 py-4 text-right">الامتحان</th>
@@ -647,9 +648,10 @@ export function ExamManager({ user }: any) {
               )}
             </tbody>
           </table>
+          </div>
         ) : (
-          <div className="overflow-hidden">
-             <table className="w-full text-right">
+          <div className="overflow-x-auto no-scrollbar">
+             <table className="w-full text-right min-w-[800px]">
                 <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase tracking-widest font-bold">
                   <tr>
                     <th className="px-6 py-4 text-right">التلميذ</th>

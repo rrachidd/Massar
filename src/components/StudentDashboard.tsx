@@ -163,66 +163,69 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
   ];
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 text-right" dir="rtl">
-      <div className="bg-white p-8 rounded-[40px] border border-slate-100 card-shadow flex items-center justify-between">
-        <div className="flex items-center gap-6">
-           <div className="w-16 h-16 bg-emerald-600 text-white rounded-3xl flex items-center justify-center shadow-lg">
-              <CheckCircle2 size={32} />
+    <div className="space-y-4 lg:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 text-right" dir="rtl">
+      <div className="bg-white p-4 lg:p-8 rounded-[32px] lg:rounded-[40px] border border-slate-100 card-shadow flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="flex items-center gap-4 lg:gap-6 w-full sm:w-auto">
+           <div className="w-12 h-12 lg:w-16 lg:h-16 bg-emerald-600 text-white rounded-2xl lg:rounded-3xl flex items-center justify-center shadow-lg shrink-0">
+              <CheckCircle2 size={24} className="lg:hidden" />
+              <CheckCircle2 size={32} className="hidden lg:block" />
            </div>
-           <div>
-              <h1 className="text-2xl font-black text-slate-900">مرحبا بك، {user.name} 👋</h1>
-              <div className="flex items-center gap-4 mt-1">
-                <p className="text-slate-500 text-sm">أنت تتابع دراستك بالقسم: <span className="font-bold text-emerald-600">{user.className || 'غير محدد'}</span></p>
-                <div className="w-1 h-1 rounded-full bg-slate-300"></div>
-                <p className="text-xs text-slate-400">رقم مسار: {user.massarId}</p>
+           <div className="min-w-0">
+              <h1 className="text-xl lg:text-2xl font-black text-slate-900 truncate">مرحبا بك، {user.name} 👋</h1>
+              <div className="flex flex-wrap items-center gap-2 lg:gap-4 mt-1">
+                <p className="text-slate-500 text-[10px] lg:text-sm whitespace-nowrap">القسم: <span className="font-bold text-emerald-600">{user.className || 'غير محدد'}</span></p>
+                <div className="hidden sm:block w-1 h-1 rounded-full bg-slate-300"></div>
+                <p className="text-[10px] lg:text-xs text-slate-400 whitespace-nowrap">رقم مسار: {user.massarId}</p>
               </div>
            </div>
         </div>
       </div>
 
       {/* Quick Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-6">
         {stats.map((stat, i) => (
-          <div key={i} className="bg-white p-6 rounded-2xl card-shadow flex flex-col items-center text-center border border-slate-100">
-            <div className={`p-4 rounded-full mb-3 ${stat.color}`}>
-              {React.cloneElement(stat.icon as React.ReactElement, { size: 24 })}
+          <div key={i} className="bg-white p-4 lg:p-6 rounded-2xl lg:rounded-[32px] card-shadow flex flex-col items-center text-center border border-slate-100">
+            <div className={`p-3 lg:p-4 rounded-full mb-2 lg:mb-3 ${stat.color}`}>
+              {React.isValidElement(stat.icon) ? React.cloneElement(stat.icon as any, { size: 20 }) : stat.icon}
             </div>
-            <p className="text-slate-900 font-bold">{stat.label}</p>
-            <p className="text-slate-500 text-xs">{stat.value}</p>
+            <p className="text-slate-900 font-bold text-xs lg:text-sm">{stat.label}</p>
+            <p className="text-slate-500 text-[10px] lg:text-xs">{stat.value}</p>
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2 space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
+        <div className="lg:col-span-2 space-y-4 lg:space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="text-lg font-bold text-slate-800">آخر الدروس الملقاة</h3>
+            <h3 className="text-base lg:text-lg font-bold text-slate-800">آخر الدروس الملقاة</h3>
             <button 
               onClick={() => setCurrentPage('lessons')}
-              className="text-emerald-600 text-sm font-bold"
+              className="text-emerald-600 text-[10px] lg:text-sm font-bold"
             >
               عرض جميع الدروس
             </button>
           </div>
-          <div className="space-y-4">
+          <div className="space-y-3 lg:space-y-4">
             {studentLessons.map((lesson: any, i: number) => (
-              <div key={lesson.id} className="bg-white p-5 rounded-2xl border border-slate-100 flex items-center justify-between group hover:border-emerald-200 transition-all">
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 group-hover:bg-emerald-50 group-hover:text-emerald-600 transition-all">
-                    <BookOpen size={24} />
+              <div key={lesson.id} className="bg-white p-4 lg:p-5 rounded-xl lg:rounded-2xl border border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 group hover:border-emerald-200 transition-all">
+                <div className="flex items-center gap-3 lg:gap-4">
+                  <div className="w-10 h-10 lg:w-12 lg:h-12 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 group-hover:bg-emerald-50 group-hover:text-emerald-600 transition-all shrink-0">
+                    <BookOpen size={20} className="lg:hidden" />
+                    <BookOpen size={24} className="hidden lg:block" />
                   </div>
-                  <div>
-                    <h4 className="font-bold text-slate-900 text-sm">{lesson.title}</h4>
-                    <p className="text-xs text-slate-400 mt-1">{lesson.subject} • {lesson.createdAt ? new Date(lesson.createdAt).toLocaleDateString('ar-MA') : '---'}</p>
+                  <div className="min-w-0">
+                    <h4 className="font-bold text-slate-900 text-xs lg:text-sm truncate">{lesson.title}</h4>
+                    <p className="text-[10px] lg:text-xs text-slate-400 mt-0.5 whitespace-nowrap">{lesson.subject} • {lesson.createdAt ? new Date(lesson.createdAt).toLocaleDateString('ar-MA') : '---'}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
                    {lesson.type === 'ai_generated' && (
                      <button 
                        onClick={() => setViewingLesson(lesson)}
-                       className="px-4 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg text-xs font-bold border border-indigo-100 hover:bg-indigo-600 hover:text-white transition-all flex items-center gap-1"
+                       className="flex-1 sm:flex-none px-3 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg text-[10px] lg:text-xs font-bold border border-indigo-100 hover:bg-indigo-600 hover:text-white transition-all flex items-center justify-center gap-1"
                      >
-                       <Sparkles size={12} />
+                       <Sparkles size={10} className="lg:hidden" />
+                       <Sparkles size={12} className="hidden lg:block" />
                        <span>معاينة الدرس</span>
                      </button>
                    )}
@@ -231,7 +234,7 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                       href={lesson.fileUrl || lesson.pdfUrl} 
                       target="_blank" 
                       rel="noreferrer"
-                      className="px-4 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-100 hover:bg-emerald-600 hover:text-white transition-all"
+                      className="flex-1 sm:flex-none px-3 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-[10px] lg:text-xs font-bold border border-emerald-100 hover:bg-emerald-600 hover:text-white transition-all text-center"
                      >
                        تحميل / معاينة
                      </a>
@@ -240,39 +243,39 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
               </div>
             ))}
             {studentLessons.length === 0 && (
-              <div className="text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-400 italic text-sm">
+              <div className="text-center py-6 lg:py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-400 italic text-xs lg:text-sm">
                 لا توجد دروس متاحة حالياً لقسمك
               </div>
             )}
           </div>
 
-          <div className="flex items-center justify-between mt-8">
-            <h3 className="text-lg font-bold text-slate-800">الامتحانات المبرمجة</h3>
+          <div className="flex items-center justify-between mt-6 lg:mt-8">
+            <h3 className="text-base lg:text-lg font-bold text-slate-800">الامتحانات المبرمجة</h3>
             <button 
               onClick={() => setCurrentPage('exams')}
-              className="text-emerald-600 text-sm font-bold"
+              className="text-emerald-600 text-[10px] lg:text-sm font-bold"
             >
               عرض جميع الامتحانات
             </button>
           </div>
-          <div className="space-y-4">
+          <div className="space-y-3 lg:space-y-4">
             {studentExams.map((exam: any, i: number) => (
-              <div key={exam.id} className="bg-white p-5 rounded-2xl border border-slate-100 flex items-center justify-between group hover:border-orange-200 transition-all">
-                <div className="flex items-center gap-4">
-                  <div className={`font-bold text-xs px-3 py-2 rounded-xl border ${
+              <div key={exam.id} className="bg-white p-4 lg:p-5 rounded-xl lg:rounded-2xl border border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 group hover:border-orange-200 transition-all">
+                <div className="flex items-center gap-3 lg:gap-4">
+                  <div className={`font-bold text-[10px] lg:text-xs px-2 lg:px-3 py-1.5 lg:py-2 rounded-lg lg:rounded-xl border shrink-0 ${
                     exam.type === 'quiz' ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-orange-50 text-orange-600 border-orange-100'
                   }`}>
                     {exam.type === 'quiz' ? 'كويز (QCM)' : exam.date}
                   </div>
-                  <div>
-                    <h4 className="font-bold text-slate-900 text-sm">{exam.title}</h4>
-                    <p className="text-xs text-slate-400">{exam.subject} {exam.type === 'quiz' ? '' : `• ${exam.date}`}</p>
+                  <div className="min-w-0">
+                    <h4 className="font-bold text-slate-900 text-xs lg:text-sm truncate">{exam.title}</h4>
+                    <p className="text-[10px] lg:text-xs text-slate-400 truncate">{exam.subject} {exam.type === 'quiz' ? '' : `• ${exam.date}`}</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
                   {exam.type === 'quiz' ? (
                     <button 
-                      className="px-4 py-1.5 bg-amber-500 text-white rounded-lg text-xs font-bold hover:bg-amber-600 transition-all shadow-sm shadow-amber-500/10"
+                      className="flex-1 sm:flex-none px-4 py-1.5 bg-amber-500 text-white rounded-lg text-[10px] lg:text-xs font-bold hover:bg-amber-600 transition-all shadow-sm shadow-amber-500/10"
                       onClick={() => setCurrentPage('exams')}
                     >
                       بدء الكويز
@@ -283,7 +286,7 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                         href={exam.fileUrl || exam.pdfUrl} 
                         target="_blank"
                         rel="noreferrer"
-                        className="px-4 py-1.5 bg-slate-50 text-slate-700 rounded-lg text-xs font-bold hover:bg-orange-600 hover:text-white transition-all"
+                        className="flex-1 sm:flex-none px-4 py-1.5 bg-slate-50 text-slate-700 rounded-lg text-[10px] lg:text-xs font-bold hover:bg-orange-600 hover:text-white transition-all text-center"
                       >
                         تحميل الامتحان
                       </a>
@@ -293,24 +296,24 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
               </div>
             ))}
             {studentExams.length === 0 && (
-              <div className="text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-400 italic text-sm">
+              <div className="text-center py-6 lg:py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-400 italic text-xs lg:text-sm">
                 لا توجد امتحانات مبرمجة حالياً
               </div>
             )}
           </div>
 
-          <div className="flex items-center justify-between mt-8">
-            <h3 className="text-lg font-bold text-slate-800">تتبع الغيابات والتأخرات</h3>
+          <div className="flex items-center justify-between mt-6 lg:mt-8 h-8">
+            <h3 className="text-base lg:text-lg font-bold text-slate-800">تتبع الغيابات والتأخرات</h3>
           </div>
-          <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden card-shadow">
-             <div className="p-0">
-                <table className="w-full text-right">
+          <div className="bg-white rounded-2xl lg:rounded-3xl border border-slate-100 overflow-hidden card-shadow">
+             <div className="overflow-x-auto">
+                <table className="w-full text-right min-w-[500px]">
                    <thead className="bg-slate-50 border-b border-slate-100">
                       <tr>
-                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">اليوم</th>
-                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الحصة</th>
-                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الحالة</th>
-                         <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">الأستاذ</th>
+                         <th className="px-4 lg:px-6 py-3 lg:py-4 text-[10px] lg:text-xs font-black text-slate-400 uppercase whitespace-nowrap">اليوم</th>
+                         <th className="px-4 lg:px-6 py-3 lg:py-4 text-[10px] lg:text-xs font-black text-slate-400 uppercase whitespace-nowrap">الحصة</th>
+                         <th className="px-4 lg:px-6 py-3 lg:py-4 text-[10px] lg:text-xs font-black text-slate-400 uppercase whitespace-nowrap">الحالة</th>
+                         <th className="px-4 lg:px-6 py-3 lg:py-4 text-[10px] lg:text-xs font-black text-slate-400 uppercase whitespace-nowrap">الأستاذ</th>
                       </tr>
                    </thead>
                    <tbody className="divide-y divide-slate-50">
@@ -318,30 +321,30 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                         const myRecord = record.records.find((r: any) => r.studentId === user.id);
                         return (
                           <tr key={record.id} className="hover:bg-slate-50/50 transition-colors">
-                             <td className="px-6 py-4">
-                                <div className="text-sm font-bold text-slate-800">{record.date}</div>
+                             <td className="px-4 lg:px-6 py-3 lg:py-4">
+                                <div className="text-xs lg:text-sm font-bold text-slate-800 whitespace-nowrap">{record.date}</div>
                              </td>
-                             <td className="px-6 py-4">
-                                <div className="text-xs font-medium text-slate-500">
+                             <td className="px-4 lg:px-6 py-3 lg:py-4">
+                                <div className="text-[10px] lg:text-xs font-medium text-slate-500 whitespace-nowrap">
                                    {record.session === 'morning_1' ? 'الحصة 1 ص' : 
                                     record.session === 'morning_2' ? 'الحصة 2 ص' : 
                                     record.session === 'afternoon_1' ? 'الحصة 3 م' : 'الحصة 4 م'}
                                 </div>
                              </td>
-                             <td className="px-6 py-4">
+                             <td className="px-4 lg:px-6 py-3 lg:py-4">
                                 {myRecord?.status === 'absent' ? (
-                                  <span className="flex items-center gap-1.5 text-red-600 text-xs font-black">
+                                  <span className="flex items-center gap-1.5 text-red-600 text-[10px] lg:text-xs font-black whitespace-nowrap">
                                      <XCircle size={14} />
                                      <span>غياب</span>
                                   </span>
                                 ) : (
-                                  <span className="flex items-center gap-1.5 text-amber-600 text-xs font-black">
+                                  <span className="flex items-center gap-1.5 text-amber-600 text-[10px] lg:text-xs font-black whitespace-nowrap">
                                      <AlertCircle size={14} />
                                      <span>تأخر</span>
                                   </span>
                                 )}
                              </td>
-                             <td className="px-6 py-4 text-xs text-slate-400">
+                             <td className="px-4 lg:px-6 py-3 lg:py-4 text-[10px] lg:text-xs text-slate-400 whitespace-nowrap">
                                 {record.teacherName}
                              </td>
                           </tr>
@@ -349,8 +352,8 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                       })}
                       {studentAttendance.length === 0 && (
                         <tr>
-                           <td colSpan={4} className="px-6 py-10 text-center text-slate-300 text-sm italic">
-                              لا توجد سجلات غياب مسجلة لك حالياً
+                           <td colSpan={4} className="px-4 lg:px-6 py-6 lg:py-10 text-center text-slate-300 text-[10px] lg:text-sm italic">
+                               لا توجد سجلات غياب مسجلة لك حالياً
                            </td>
                         </tr>
                       )}
@@ -360,10 +363,10 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
           </div>
         </div>
 
-        <div className="space-y-6">
-          <h3 className="text-lg font-bold text-slate-800">آخر المستجدات</h3>
-          <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden card-shadow">
-            <div className="p-6 space-y-6">
+        <div className="space-y-4 lg:space-y-6">
+          <h3 className="text-base lg:text-lg font-bold text-slate-800">آخر المستجدات</h3>
+          <div className="bg-white rounded-[24px] lg:rounded-3xl border border-slate-100 overflow-hidden card-shadow">
+            <div className="p-4 lg:p-6 space-y-4 lg:space-y-6">
               {studentNews.map((item: any) => (
                 <NewsItem 
                   key={item.id} 
@@ -373,32 +376,37 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
                 />
               ))}
               {studentNews.length === 0 && (
-                <div className="text-center py-6 text-slate-300 text-xs italic">لا توجد مستجدات</div>
+                <div className="text-center py-6 text-slate-300 text-[10px] lg:text-xs italic">لا توجد مستجدات</div>
               )}
             </div>
-            <button className="w-full py-4 bg-slate-50 text-emerald-600 font-bold text-xs border-t border-slate-50 hover:bg-slate-100 transition-all">عرض جميع المستجدات</button>
+            <button 
+              onClick={() => setCurrentPage('news')}
+              className="w-full py-4 bg-slate-50 text-emerald-600 font-bold text-[10px] lg:text-xs border-t border-slate-50 hover:bg-slate-100 transition-all uppercase tracking-wider"
+            >
+              عرض جميع المستجدات
+            </button>
           </div>
 
-          <h3 className="text-lg font-bold text-slate-800">آخر الرسائل</h3>
-          <div className="bg-white rounded-3xl border border-slate-100 overflow-hidden card-shadow">
-            <div className="p-6 space-y-4">
+          <h3 className="text-base lg:text-lg font-bold text-slate-800">آخر الرسائل</h3>
+          <div className="bg-white rounded-[24px] lg:rounded-3xl border border-slate-100 overflow-hidden card-shadow">
+            <div className="p-4 lg:p-6 space-y-3 lg:space-y-4">
               {studentMessages.slice(0, 3).map((msg: any) => (
-                <div key={msg.id} className="flex items-center gap-4">
-                  <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-xs shrink-0">
+                <div key={msg.id} className="flex items-center gap-3 lg:gap-4">
+                  <div className="w-8 h-8 lg:w-10 lg:h-10 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-[10px] lg:text-xs shrink-0">
                     {msg.senderName?.charAt(0) || 'U'}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
-                      <h4 className="font-bold text-slate-900 text-sm truncate">{msg.senderName || 'مستخدم'}</h4>
-                      <span className="text-[10px] text-slate-400 shrink-0">{msg.createdAt ? new Date(msg.createdAt.seconds * 1000).toLocaleDateString('ar-MA') : '---'}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-bold text-slate-900 text-[11px] lg:text-sm truncate">{msg.senderName || 'مستخدم'}</h4>
+                      <span className="text-[8px] lg:text-[10px] text-slate-400 shrink-0">{msg.createdAt ? new Date(msg.createdAt.seconds * 1000).toLocaleDateString('ar-MA') : '---'}</span>
                     </div>
-                    <p className="text-xs text-slate-500 truncate mt-1">{msg.content}</p>
+                    <p className="text-[10px] lg:text-xs text-slate-500 truncate mt-0.5">{msg.content}</p>
                   </div>
-                  {!msg.read && <div className="w-2 h-2 rounded-full bg-blue-500"></div>}
+                  {!msg.read && <div className="w-1.5 h-1.5 bg-blue-500 rounded-full shrink-0"></div>}
                 </div>
               ))}
               {studentMessages.length === 0 && (
-                <div className="text-center py-6 text-slate-300 text-xs italic">لا توجد رسائل</div>
+                <div className="text-center py-6 text-slate-300 text-[10px] lg:text-xs italic">لا توجد رسائل</div>
               )}
             </div>
           </div>
@@ -408,35 +416,35 @@ export function StudentDashboard({ user, setCurrentPage }: { user: any, setCurre
       {/* AI Lesson Viewer */}
       <AnimatePresence>
         {viewingLesson && (
-          <div className="fixed inset-0 z-[110] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-6 text-right" dir="rtl">
-            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="bg-white rounded-[40px] w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
-                <div className="p-6 border-b border-slate-100 flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                      <h2 className="text-xl font-bold text-slate-800">{viewingLesson.title}</h2>
-                      <div className="flex items-center gap-2 pr-4 border-r border-slate-100 mr-4">
+          <div className="fixed inset-0 z-[110] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-0 lg:p-6 text-right" dir="rtl">
+            <motion.div initial={{ y: '100%', opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: '100%', opacity: 0 }} className="bg-white rounded-none lg:rounded-[40px] w-full max-w-4xl h-full lg:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
+                <div className="p-4 lg:p-6 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 lg:gap-4 w-full">
+                      <h2 className="text-base lg:text-xl font-bold text-slate-800 truncate max-w-xs">{viewingLesson.title}</h2>
+                      <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto">
                         <button 
                           onClick={() => handleDownloadWord(viewingLesson)}
-                          className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 transition-all shadow-sm"
+                          className="whitespace-nowrap flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-[10px] lg:text-xs font-bold hover:bg-slate-50 transition-all shadow-sm"
                         >
                             <Download size={14} className="text-blue-600" />
-                            <span>تنزيل Word</span>
+                            <span>Word</span>
                         </button>
                         <button 
                           onClick={() => handlePrintPdf(viewingLesson)}
-                          className="flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 transition-all shadow-sm"
+                          className="whitespace-nowrap flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-lg text-[10px] lg:text-xs font-bold hover:bg-slate-50 transition-all shadow-sm"
                         >
                             <Printer size={14} className="text-slate-900" />
-                            <span>طباعة PDF</span>
+                            <span>PDF</span>
                         </button>
                       </div>
                   </div>
-                  <button onClick={() => setViewingLesson(null)} className="p-2 text-slate-400 hover:text-slate-600 font-bold flex items-center gap-1">
-                    <span>إغلاق</span>
-                    <X size={20} />
+                  <button onClick={() => setViewingLesson(null)} className="absolute top-4 left-4 lg:static p-2 text-slate-400 hover:text-slate-600 font-bold flex items-center gap-1">
+                    <span className="hidden lg:block">إغلاق</span>
+                    <X size={24} />
                   </button>
                 </div>
-                <div className="flex-1 overflow-y-auto p-12 bg-slate-50">
-                  <div className="bg-white min-h-full rounded-2xl p-12 shadow-sm border border-slate-100 markdown-body">
+                <div className="flex-1 overflow-y-auto p-4 lg:p-12 bg-slate-50">
+                  <div className="bg-white min-h-full rounded-2xl p-6 lg:p-12 shadow-sm border border-slate-100 markdown-body">
                       <div dangerouslySetInnerHTML={{ __html: viewingLesson.content }} />
                   </div>
                 </div>

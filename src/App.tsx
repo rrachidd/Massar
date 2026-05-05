@@ -6,7 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   BookOpen, FileText, Bell, MessageSquare, 
-  Search, ChevronLeft, LayoutDashboard,
+  Search, ChevronLeft, LayoutDashboard, Menu, X,
   Users, BarChart3, Settings, LogOut, User as UserIcon
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -58,7 +58,8 @@ export default function App() {
     const saved = localStorage.getItem('currentUser');
     return saved ? JSON.parse(saved) : null;
   });
-  const [loading, setLoading] = useState(true); // Start as loading to check session
+  const [loading, setLoading] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [globalSettings, setGlobalSettings] = useState<any>(null);
@@ -438,43 +439,68 @@ export default function App() {
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-screen bg-slate-50">
       <Sidebar 
         user={currentUser} 
         currentPage={currentPage} 
-        setCurrentPage={setCurrentPage} 
-        onLogout={handleLogout} 
+        setCurrentPage={(page) => {
+          setCurrentPage(page);
+          setIsSidebarOpen(false);
+        }} 
+        onLogout={handleLogout}
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
       />
 
-      <main className="flex-1 mr-64">
+      {/* Mobile Overlay */}
+      <AnimatePresence>
+        {isSidebarOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setIsSidebarOpen(false)}
+            className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 lg:hidden"
+          />
+        )}
+      </AnimatePresence>
+
+      <main className="flex-1 w-full lg:mr-64 transition-all duration-300">
         {/* Top Header */}
-        <header className="h-24 bg-white/80 backdrop-blur-md border-b border-slate-100 sticky top-0 z-40 px-10 flex items-center justify-between">
-           <div className="flex items-center gap-6">
-              <div className="w-12 h-12 bg-blue-700 text-white rounded-xl shadow-lg flex items-center justify-center shrink-0">
-                 <BookOpen size={24} />
+        <header className="h-20 lg:h-24 bg-white/80 backdrop-blur-md border-b border-slate-100 sticky top-0 z-30 px-4 lg:px-10 flex items-center justify-between">
+           <div className="flex items-center gap-3 lg:gap-6">
+              <button 
+                onClick={() => setIsSidebarOpen(true)}
+                className="lg:hidden p-2 text-slate-600 hover:bg-slate-100 rounded-xl"
+              >
+                <Menu size={24} />
+              </button>
+              <div className="w-10 h-10 lg:w-12 lg:h-12 bg-blue-700 text-white rounded-xl shadow-lg flex items-center justify-center shrink-0">
+                 <BookOpen size={20} className="lg:hidden" />
+                 <BookOpen size={24} className="hidden lg:block" />
               </div>
-              <div className="text-right">
-                 <h2 className="text-xl font-extrabold text-blue-900 font-display">
+              <div className="text-right overflow-hidden">
+                 <h2 className="text-base lg:text-xl font-extrabold text-blue-900 font-display truncate">
                     {globalSettings?.schoolName || 'تطبيق تواصل الأستاذ والتلاميذ'}
                  </h2>
-                 <div className="flex items-center gap-3 mt-0.5">
-                    <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{globalSettings?.academyRegion || 'منصة تعليمية متكاملة'}</p>
-                    {globalSettings?.schoolYear && <p className="text-[10px] bg-blue-50 text-blue-600 px-2 py-0.5 rounded-full font-bold">{globalSettings.schoolYear}</p>}
+                 <div className="flex items-center gap-2 lg:gap-3 mt-0.5">
+                    <p className="text-[8px] lg:text-[10px] text-slate-400 font-bold uppercase tracking-widest truncate">{globalSettings?.academyRegion || 'منصة تعليمية متكاملة'}</p>
+                    {globalSettings?.schoolYear && <p className="text-[8px] lg:text-[10px] bg-blue-50 text-blue-600 px-1.5 lg:px-2 py-0.5 rounded-full font-bold">{globalSettings.schoolYear}</p>}
                  </div>
               </div>
            </div>
            
-           <div className="flex items-center gap-8">
-              <div className="flex items-center gap-6 text-slate-400">
-                 <HeaderStat icon={<MessageSquare size={20} />} label="رسائل" onClick={() => setCurrentPage('messages')} />
-                 <HeaderStat icon={<Bell size={20} />} label="مستجدات" onClick={() => setCurrentPage('news')} />
-                 <HeaderStat icon={<FileText size={20} />} label="امتحانات" onClick={() => setCurrentPage('exams')} />
-                 <HeaderStat icon={<BookOpen size={20} />} label="دروس" onClick={() => setCurrentPage('lessons')} />
+           <div className="hidden sm:flex items-center gap-4 lg:gap-8">
+              <div className="flex items-center gap-4 lg:gap-6 text-slate-400">
+                 <HeaderStat icon={<MessageSquare size={18} className="lg:hidden" />} desktopIcon={<MessageSquare size={20} />} label="رسائل" onClick={() => setCurrentPage('messages')} />
+                 <HeaderStat icon={<Bell size={18} className="lg:hidden" />} desktopIcon={<Bell size={20} />} label="مستجدات" onClick={() => setCurrentPage('news')} />
+                 <HeaderStat icon={<FileText size={18} className="lg:hidden" />} desktopIcon={<FileText size={20} />} label="امتحانات" onClick={() => setCurrentPage('exams')} />
+                 <HeaderStat icon={<BookOpen size={18} className="lg:hidden" />} desktopIcon={<BookOpen size={20} />} label="دروس" onClick={() => setCurrentPage('lessons')} />
               </div>
            </div>
         </header>
 
-        <div className="p-10 max-w-7xl mx-auto">
+        <div className="p-4 lg:p-10 max-w-7xl mx-auto min-h-[calc(100vh-5rem)] lg:min-h-[calc(100vh-6rem)]">
           <AnimatePresence mode="wait">
             <motion.div
               key={currentPage}
@@ -546,14 +572,15 @@ function LoginBtn({ role, desc, icon, onClick }: any) {
   );
 }
 
-function HeaderStat({ icon, label, onClick }: any) {
+function HeaderStat({ icon, desktopIcon, label, onClick }: any) {
   return (
     <div 
       onClick={onClick}
       className="flex flex-col items-center gap-1 cursor-pointer hover:text-blue-600 transition-colors"
     >
-       {icon}
-       <span className="text-[10px] font-bold">{label}</span>
+       <div className="hidden lg:block">{desktopIcon}</div>
+       <div className="lg:hidden">{icon}</div>
+       <span className="text-[9px] lg:text-[10px] font-bold">{label}</span>
     </div>
   );
 }
