@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { Settings, Save, MapPin, School, Calendar, BookOpen, User, Phone, Map, Mail, GraduationCap } from 'lucide-react';
 import { motion } from 'motion/react';
-import { db } from '../lib/firebase';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { api } from '../services/api';
 
 interface SettingsManagerProps {
   user: any;
+  globalSettings: any;
 }
 
-export function SettingsManager({ user, globalSettings }: { user: any, globalSettings: any }) {
+export function SettingsManager({ user, globalSettings }: SettingsManagerProps) {
   const [loading, setLoading] = useState(false);
   const [saved, setSaved] = useState(false);
   
@@ -17,7 +17,8 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
     academyRegion: '',
     directorate: '',
     schoolName: '',
-    schoolYear: '2024/2025'
+    schoolYear: '2024/2025',
+    logo: ''
   });
 
   // User Specific Settings (Teacher/Student)
@@ -37,21 +38,20 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
       setLoading(true);
       try {
         if (user.role === 'admin') {
-          const docRef = doc(db, 'settings', user.id);
-          const docSnap = await getDoc(docRef);
-          if (docSnap.exists()) {
-            setAdminSettings(docSnap.data() as any);
+          const settings = await api.getSettings(user.id);
+          if (settings && Object.keys(settings).length > 0) {
+            setAdminSettings(settings);
           }
         }
         
-        // Fetch user profile data if it has extra fields in Firestore
-        const userRef = doc(db, 'users', user.id);
-        const userSnap = await getDoc(userRef);
-        if (userSnap.exists()) {
-          const ud = userSnap.data();
+        // Fetch current user details for profile
+        const users = await api.getUsers();
+        const me = users.find((u: any) => u.id === user.id);
+        if (me) {
           setProfileSettings(prev => ({
             ...prev,
-            ...ud
+            ...me,
+            fullName: me.name
           }));
         }
       } catch (e) {
@@ -67,10 +67,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
     e.preventDefault();
     setLoading(true);
     try {
-      await setDoc(doc(db, 'settings', user.id), {
-        ...adminSettings,
-        adminId: user.id
-      });
+      await api.updateSettings(user.id, adminSettings);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (e) {
@@ -84,7 +81,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
     setLoading(true);
     try {
       const { fullName, email, ...otherProfile } = profileSettings;
-      await updateDoc(doc(db, 'users', user.id), {
+      await api.updateUser(user.id, {
         name: fullName,
         ...otherProfile
       });
@@ -121,7 +118,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   required
-                  value={adminSettings.academyRegion}
+                  value={adminSettings.academyRegion || ''}
                   onChange={e => setAdminSettings({...adminSettings, academyRegion: e.target.value})}
                   placeholder="مثال: جهة الدار البيضاء سطات" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium" 
@@ -134,7 +131,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   required
-                  value={adminSettings.directorate}
+                  value={adminSettings.directorate || ''}
                   onChange={e => setAdminSettings({...adminSettings, directorate: e.target.value})}
                   placeholder="مثال: مديرية النواصر" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium" 
@@ -147,7 +144,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   required
-                  value={adminSettings.schoolName}
+                  value={adminSettings.schoolName || ''}
                   onChange={e => setAdminSettings({...adminSettings, schoolName: e.target.value})}
                   placeholder="اسم المؤسسة التعليمية" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium" 
@@ -160,7 +157,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   required
-                  value={adminSettings.schoolYear}
+                  value={adminSettings.schoolYear || ''}
                   onChange={e => setAdminSettings({...adminSettings, schoolYear: e.target.value})}
                   placeholder="مثال: 2024/2025" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium" 
@@ -206,7 +203,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   required
-                  value={profileSettings.subject}
+                  value={profileSettings.subject || ''}
                   onChange={e => setProfileSettings({...profileSettings, subject: e.target.value})}
                   placeholder="مثال: الرياضيات" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium" 
@@ -219,7 +216,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   required
-                  value={profileSettings.schoolName}
+                  value={profileSettings.schoolName || ''}
                   onChange={e => setProfileSettings({...profileSettings, schoolName: e.target.value})}
                   placeholder="اسم المؤسسة التي تدرس بها" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium" 
@@ -232,7 +229,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   required
-                  value={profileSettings.schoolYear}
+                  value={profileSettings.schoolYear || ''}
                   onChange={e => setProfileSettings({...profileSettings, schoolYear: e.target.value})}
                   placeholder="مثال: 2024/2025" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 text-sm font-medium" 
@@ -310,7 +307,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                 </label>
                 <input 
                   type="date"
-                  value={profileSettings.birthDate}
+                  value={profileSettings.birthDate || ''}
                   onChange={e => setProfileSettings({...profileSettings, birthDate: e.target.value})}
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-medium" 
                 />
@@ -321,7 +318,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                   <Phone size={14} /> رقم الهاتف (أو ولي الأمر)
                 </label>
                 <input 
-                  value={profileSettings.phone}
+                  value={profileSettings.phone || ''}
                   onChange={e => setProfileSettings({...profileSettings, phone: e.target.value})}
                   placeholder="06..." 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-medium" 
@@ -333,7 +330,7 @@ export function SettingsManager({ user, globalSettings }: { user: any, globalSet
                   <MapPin size={14} /> العنوان الشخصي
                 </label>
                 <input 
-                  value={profileSettings.address}
+                  value={profileSettings.address || ''}
                   onChange={e => setProfileSettings({...profileSettings, address: e.target.value})}
                   placeholder="العنوان السكني" 
                   className="w-full px-6 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-medium" 

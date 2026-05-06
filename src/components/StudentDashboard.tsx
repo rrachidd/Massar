@@ -5,10 +5,7 @@ import {
   XCircle, AlertCircle, Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db } from '../lib/firebase';
-import { 
-  collection, query, where, orderBy, onSnapshot, limit, getDocs
-} from 'firebase/firestore';
+import { api } from '../services/api';
 
 export function StudentDashboard({ user, setCurrentPage, globalSettings }: { user: any, setCurrentPage: (page: any) => void, globalSettings: any }) {
   const [studentLessons, setStudentLessons] = useState<any[]>([]);
@@ -18,6 +15,7 @@ export function StudentDashboard({ user, setCurrentPage, globalSettings }: { use
   const [studentAttendance, setStudentAttendance] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewingLesson, setViewingLesson] = useState<any>(null);
+  const [viewingNews, setViewingNews] = useState<any>(null);
 
   const handlePrintPdf = (lesson: any) => {
     if (!lesson?.content) return;
@@ -104,62 +102,56 @@ export function StudentDashboard({ user, setCurrentPage, globalSettings }: { use
   };
 
   useEffect(() => {
-    if (!user.classId) {
-      setLoading(false);
-      return;
-    }
-
     const cid = user.classId;
     const uid = user.id;
+    const cname = user.className;
 
-    // Lessons
-    const qL = query(collection(db, 'lessons'), where('classId', '==', cid), orderBy('createdAt', 'desc'), limit(5));
-    const unsubL = onSnapshot(qL, (snap) => {
-      setStudentLessons(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+    const fetchData = async () => {
+      try {
+        // Lessons
+        const lessons = await api.getLessons();
+        setStudentLessons(lessons.filter((l: any) => 
+          (cid && l.classId === cid) || 
+          l.classId === 'all' || 
+          (!cid && l.level === cname)
+        ).slice(0, 5));
 
-    // Exams
-    const qE = query(collection(db, 'exams'), where('classId', '==', cid), orderBy('createdAt', 'desc'), limit(5));
-    const unsubE = onSnapshot(qE, (snap) => {
-      setStudentExams(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+        // Exams
+        const exams = await api.getExams();
+        setStudentExams(exams.filter((e: any) => 
+          (cid && e.classId === cid) || 
+          e.classId === 'all' || 
+          (!cid && e.level === cname)
+        ).slice(0, 5));
 
-    // News (Announcements for their class or 'all')
-    const qN = query(collection(db, 'announcements'), where('classId', 'in', [cid, 'all']), orderBy('createdAt', 'desc'), limit(5));
-    const unsubN = onSnapshot(qN, (snap) => {
-      setStudentNews(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+        // News
+        const news = await api.getNews();
+        setStudentNews(news.filter((n: any) => 
+          n.classId === 'all' || 
+          (cid && n.classId === cid)
+        ).slice(0, 5));
 
-    // Messages (Received)
-    const qM = query(collection(db, 'messages'), where('receiverId', '==', uid), orderBy('createdAt', 'desc'));
-    const unsubM = onSnapshot(qM, (snap) => {
-      setStudentMessages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    });
+        // Messages
+        const messages = await api.getMessages(uid);
+        setStudentMessages(messages);
 
-    // Attendance
-    const qA = query(
-      collection(db, 'attendance'), 
-      where('classId', '==', cid),
-      orderBy('submittedAt', 'desc'),
-      limit(20)
-    );
-    const unsubA = onSnapshot(qA, (snap) => {
-      const allAttendance = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      // Filter for the specific student
-      const userAttendance = allAttendance.filter((record: any) => 
-        record.records.some((r: any) => r.studentId === user.id && (r.status === 'absent' || r.status === 'late'))
-      );
-      setStudentAttendance(userAttendance);
-    });
-
-    return () => {
-      unsubL();
-      unsubE();
-      unsubN();
-      unsubM();
-      unsubA();
+        // Attendance
+        if (cid) {
+          const attendance = await api.getAttendance(cid);
+          const userAttendance = attendance.filter((record: any) => 
+            record.records.some((r: any) => r.studentId === uid && (r.status === 'absent' || r.status === 'late'))
+          );
+          setStudentAttendance(userAttendance);
+        }
+      } catch (e) {
+        console.error("Fetch student data failed:", e);
+      } finally {
+        setLoading(false);
+      }
     };
-  }, [user.classId]);
+
+    fetchData();
+  }, [user.classId, user.id, user.className]);
 
   const stats = [
     { label: 'دروسي', value: `${studentLessons.length} درس`, icon: <BookOpen />, color: 'bg-emerald-50 text-emerald-600' },
@@ -377,8 +369,10 @@ export function StudentDashboard({ user, setCurrentPage, globalSettings }: { use
                 <NewsItem 
                   key={item.id} 
                   title={item.title} 
+                  content={item.content}
                   time={item.createdAt ? new Date(item.createdAt).toLocaleDateString('ar-MA') : '---'} 
-                  color="bg-blue-50 text-blue-500" 
+                  color="bg-blue-50 text-blue-500"
+                  onClick={() => setViewingNews(item)}
                 />
               ))}
               {studentNews.length === 0 && (
@@ -404,7 +398,7 @@ export function StudentDashboard({ user, setCurrentPage, globalSettings }: { use
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <h4 className="font-bold text-slate-900 text-[11px] lg:text-sm truncate">{msg.senderName || 'مستخدم'}</h4>
-                      <span className="text-[8px] lg:text-[10px] text-slate-400 shrink-0">{msg.createdAt ? new Date(msg.createdAt.seconds * 1000).toLocaleDateString('ar-MA') : '---'}</span>
+                      <span className="text-[8px] lg:text-[10px] text-slate-400 shrink-0">{msg.createdAt ? new Date(msg.createdAt).toLocaleDateString('ar-MA') : '---'}</span>
                     </div>
                     <p className="text-[10px] lg:text-xs text-slate-500 truncate mt-0.5">{msg.content}</p>
                   </div>
@@ -458,19 +452,47 @@ export function StudentDashboard({ user, setCurrentPage, globalSettings }: { use
           </div>
         )}
       </AnimatePresence>
+
+      {/* News Viewer Modal */}
+      <AnimatePresence>
+        {viewingNews && (
+          <div className="fixed inset-0 z-[110] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 lg:p-6 text-right" dir="rtl">
+            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="bg-white rounded-3xl w-full max-w-2xl overflow-hidden flex flex-col shadow-2xl">
+                <div className="p-6 border-b border-slate-100 flex items-center justify-between">
+                   <h2 className="text-xl font-black text-slate-900">{viewingNews.title}</h2>
+                   <button onClick={() => setViewingNews(null)} className="p-2 text-slate-400 hover:text-slate-600">
+                      <X size={24} />
+                   </button>
+                </div>
+                <div className="p-8 overflow-y-auto max-h-[70vh]">
+                   <p className="text-slate-400 text-xs mb-4">{viewingNews.createdAt ? new Date(viewingNews.createdAt).toLocaleString('ar-MA') : '---'}</p>
+                   <div className="text-slate-700 leading-relaxed whitespace-pre-wrap font-medium">
+                      {viewingNews.content}
+                   </div>
+                </div>
+                <div className="p-4 bg-slate-50 border-t border-slate-100 text-center">
+                   <button onClick={() => setViewingNews(null)} className="px-8 py-2 bg-emerald-600 text-white rounded-xl font-bold">حسنا واصل</button>
+                </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
-function NewsItem({ title, time, color }: any) {
+function NewsItem({ title, content, time, color, onClick }: any) {
   return (
-    <div className="flex gap-4">
-      <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${color}`}>
+    <div className="flex gap-4 cursor-pointer group" onClick={onClick}>
+      <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${color} group-hover:scale-110 transition-transform`}>
         <Bell size={18} />
       </div>
-      <div>
+      <div className="flex-1 min-w-0">
         <p className="text-[10px] text-slate-400 font-medium">{time}</p>
-        <h5 className="text-xs font-bold text-slate-900 leading-snug">{title}</h5>
+        <h5 className="text-xs font-bold text-slate-900 leading-snug group-hover:text-emerald-600 transition-colors">{title}</h5>
+        {content && (
+          <p className="text-[10px] text-slate-500 line-clamp-1 mt-1 font-medium">{content}</p>
+        )}
       </div>
     </div>
   );

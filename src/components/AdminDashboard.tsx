@@ -2,12 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { 
   Users, UserPlus, BookOpen, GraduationCap, 
   Settings, Save, Trash2, Key, Download, Plus, ChevronLeft,
-  Edit, X, Upload, Printer, FileText
+  Edit, X, Upload, Printer, FileText, Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
-import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
-import { collection, addDoc, getDocs, updateDoc, doc, deleteDoc, query, where, writeBatch, orderBy, limit } from 'firebase/firestore';
+import { api } from '../services/api';
 import { printStudentList } from '../lib/printUtils';
 
 export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'students' | 'classes' | 'dashboard' | 'residency' | 'admin-stats' | 'attendance' }) {
@@ -41,7 +40,9 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
 
   const fetchData = async () => {
     setLoading(true);
-    const adminId = auth.currentUser?.uid;
+    const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    const adminId = currentUser.adminId || currentUser.id;
+    
     if (!adminId) {
       console.warn("No adminId available yet for fetching data");
       setLoading(false);
@@ -49,71 +50,67 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
     }
 
     try {
-      // Always fetch classes to populate dropdowns and stats
-      const qC = query(collection(db, 'classes'), where('adminId', '==', adminId));
-      const snapClasses = await getDocs(qC);
-      const fetchedClasses = snapClasses.docs.map(d => ({ id: d.id, ...d.data() }));
-      setClasses(fetchedClasses);
+      // Always fetch classes as they are needed for most tabs
+      const fetchedClasses = await api.getClasses(adminId);
+      if (Array.isArray(fetchedClasses)) {
+        setClasses(fetchedClasses);
+      } else {
+        setClasses([]);
+      }
 
-      // If on dashboard or admin-stats, we need counts for all
-      if (activeTab === 'dashboard' || activeTab === 'admin-stats' || activeTab === 'attendance') {
-        const qT = query(collection(db, 'users'), where('role', '==', 'teacher'), where('adminId', '==', adminId));
-        const snapT = await getDocs(qT);
-        const teachersData = snapT.docs
-          .map(d => ({ id: d.id, ...d.data() } as any))
-          .filter(d => !d.docId); // Filter out shadow documents from old auth system
+      // Fetch teachers for dashboard, stats, attendance, teachers, or classes
+      if (['dashboard', 'admin-stats', 'attendance', 'teachers', 'classes'].includes(activeTab)) {
+        const teachersData = await api.getUsers('teacher');
+        if (Array.isArray(teachersData)) {
+          setTeachers(teachersData.filter((t: any) => t.adminId === adminId));
+        } else {
+          setTeachers([]);
+        }
+      }
+
+      // Fetch students for dashboard, stats, attendance, students, or classes
+      if (['dashboard', 'admin-stats', 'attendance', 'students', 'classes'].includes(activeTab)) {
+        const studentsData = await api.getUsers('student');
+        if (Array.isArray(studentsData)) {
+          setStudents(studentsData.filter((s: any) => s.adminId === adminId));
+        } else {
+          setStudents([]);
+        }
+      }
+
+      if (activeTab === 'attendance') {
+        const snapA = await api.getAttendance();
+        setAttendanceLogs(snapA);
+      }
+
+      if (activeTab === 'admin-stats') {
+        const lessons = await api.getLessons();
+        const exams = await api.getExams();
+        const now = new Date().getTime();
         
-        // Ensure uniqueness
-        const uniqueT = Array.from(new Map(teachersData.map(item => [item.id, item])).values());
-        setTeachers(uniqueT);
-
-        const qS = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId));
-        const snapS = await getDocs(qS);
-        const studentsData = snapS.docs
-          .map(d => ({ id: d.id, ...d.data() } as any))
-          .filter(d => !d.docId);
+        // Use the already fetched and filtered data if available, otherwise fetch
+        let tData = teachers;
+        let sData = students;
         
-        const uniqueS = Array.from(new Map(studentsData.map(item => [item.id, item])).values());
-        setStudents(uniqueS);
-
-        if (activeTab === 'attendance') {
-          const snapA = await getDocs(query(collection(db, 'attendance'), where('adminId', '==', adminId), orderBy('submittedAt', 'desc'), limit(50)));
-          setAttendanceLogs(snapA.docs.map(d => ({ id: d.id, ...d.data() })));
+        if (tData.length === 0) {
+          const rawTeachers = await api.getUsers('teacher');
+          tData = rawTeachers.filter((t: any) => t.adminId === adminId);
+        }
+        if (sData.length === 0) {
+          const rawStudents = await api.getUsers('student');
+          sData = rawStudents.filter((s: any) => s.adminId === adminId);
         }
 
-        if (activeTab === 'admin-stats') {
-          const snapL = await getDocs(query(collection(db, 'lessons'), where('adminId', '==', adminId)));
-          const snapE = await getDocs(query(collection(db, 'exams'), where('adminId', '==', adminId)));
-          
-          const now = new Date().getTime();
-          const onlineTeachers = teachersData.filter((t: any) => t.lastActive && (now - new Date(t.lastActive).getTime()) < 600000).length;
-          const onlineStudents = studentsData.filter((s: any) => s.lastActive && (now - new Date(s.lastActive).getTime()) < 600000).length;
+        const onlineTeachersCount = tData.filter((t: any) => t.lastActive && (now - new Date(t.lastActive).getTime()) < 600000).length;
+        const onlineStudentsCount = sData.filter((s: any) => s.lastActive && (now - new Date(s.lastActive).getTime()) < 600000).length;
 
-          setStatsData({
-            onlineTeachers,
-            onlineStudents,
-            totalLessons: snapL.size,
-            totalExams: snapE.size
-          });
-        }
-      } else if (activeTab === 'teachers' || activeTab === 'classes') {
-        const q = query(collection(db, 'users'), where('role', '==', 'teacher'), where('adminId', '==', adminId));
-        const snap = await getDocs(q);
-        const teachersData = snap.docs
-          .map(d => ({ id: d.id, ...d.data() } as any))
-          .filter(d => !d.docId);
-        setTeachers(Array.from(new Map(teachersData.map(item => [item.id, item])).values()));
+        setStatsData({
+          onlineTeachers: onlineTeachersCount,
+          onlineStudents: onlineStudentsCount,
+          totalLessons: lessons.length,
+          totalExams: exams.length
+        });
       }
-      
-      if (activeTab === 'students' || activeTab === 'classes') {
-        const q = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId));
-        const snap = await getDocs(q);
-        const studentsData = snap.docs
-          .map(d => ({ id: d.id, ...d.data() } as any))
-          .filter(d => !d.docId);
-        setStudents(Array.from(new Map(studentsData.map(item => [item.id, item])).values()));
-      }
-      // No need for separate classes fetch as it's done at the top now
     } catch (error) {
       console.error("Fetch error:", error);
     }
@@ -135,33 +132,36 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
     const phone = f.get('phone') as string;
 
     try {
+      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
       if (editingTeacher) {
         const assignedClasses = Array.from(f.getAll('assignedClasses')) as string[];
         
-        await updateDoc(doc(db, 'users', editingTeacher.id), {
+        await api.updateUser(editingTeacher.id, {
           name,
           username,
           email,
           subject,
           phone,
-          assignedClasses
+          assignedClasses,
+          role: 'teacher'
         });
 
         setEditingTeacher(null);
       } else {
         const assignedClasses = Array.from(f.getAll('assignedClasses')) as string[];
-        const initialPassword = username; // Password is the username as requested
+        const generatedPwd = Math.random().toString(36).slice(-8); 
         
-        await addDoc(collection(db, 'users'), {
+        await api.createUser({
           name,
           username,
           email,
+          password: generatedPwd,
+          tempPassword: generatedPwd,
           subject,
           phone,
           role: 'teacher',
-          adminId: auth.currentUser?.uid,
+          adminId: currentUser.adminId || currentUser.id,
           assignedClasses,
-          initialPassword,
           createdAt: new Date().toISOString()
         });
       }
@@ -170,11 +170,6 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
       alert(editingTeacher ? "تم تحديث بيانات الأستاذ بنجاح" : "تم إضافة الأستاذ بنجاح");
     } catch (error) {
       console.error("Error saving teacher:", error);
-      try {
-        handleFirestoreError(error, OperationType.WRITE, 'users');
-      } catch (e) {
-        // Already logged by handleFirestoreError
-      }
       alert("حدث خطأ أثناء حفظ بيانات الأستاذ. يرجى المحاولة مرة أخرى.");
     } finally {
       setIsSubmitting(false);
@@ -184,13 +179,14 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
   const handleAddClass = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (isSubmitting) return;
-    const adminId = auth.currentUser?.uid;
+    const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    const adminId = currentUser.adminId || currentUser.id;
     if (!adminId) return;
     
     setIsSubmitting(true);
     const f = new FormData(e.currentTarget);
     try {
-      await addDoc(collection(db, 'classes'), {
+      await api.createClass({
         name: f.get('name'),
         teacherId: '',
         teacherName: 'غير محدد',
@@ -210,9 +206,11 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
     try {
       const teacher = teachers.find(t => t.id === teacherId);
       if (teacher) {
-        const currentAssigned = teacher.assignedClasses || [];
+        const currentRaw = teacher.assignedClasses || [];
+        const currentAssigned = Array.isArray(currentRaw) ? currentRaw : (typeof currentRaw === 'string' ? JSON.parse(currentRaw || '[]') : []);
         if (!currentAssigned.includes(classId)) {
-          await updateDoc(doc(db, 'users', teacherId), {
+          await api.updateUser(teacherId, {
+            ...teacher,
             assignedClasses: [...currentAssigned, classId]
           });
         }
@@ -225,7 +223,8 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
 
   const assignStudentToClass = async (studentId: string, classId: string, className: string) => {
     try {
-      await updateDoc(doc(db, 'users', studentId), { classId, className });
+      const student = students.find(s => s.id === studentId);
+      await api.updateUser(studentId, { ...student, classId, className });
       fetchData();
     } catch (error) {
       alert("Error assigning student");
@@ -246,19 +245,26 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
     const classId = f.get('classId') as string;
     const targetClass = classes.find(c => c.id === classId);
     const className = targetClass ? targetClass.name : "";
+    
+    const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    const adminId = currentUser.adminId || currentUser.id;
+    if (!adminId) return;
 
     try {
       if (editingStudent?.id) {
-        await updateDoc(doc(db, 'users', editingStudent.id), {
+        await api.updateUser(editingStudent.id, {
+          ...editingStudent,
           name, firstName, lastName, birthPlace, massarId, gender, birthDate, classId, className, phone
         });
       } else {
-        await addDoc(collection(db, 'users'), {
+        const generatedPwd = Math.random().toString(36).slice(-8);
+        await api.createUser({
           name, firstName, lastName, birthPlace, massarId, gender, birthDate, classId, className, phone,
           role: 'student',
-          adminId: auth.currentUser?.uid,
+          adminId: adminId,
           createdAt: new Date().toISOString(),
-          tempPassword: Math.random().toString(36).slice(-8)
+          password: generatedPwd,
+          tempPassword: generatedPwd
         });
       }
       setEditingStudent(null);
@@ -273,32 +279,11 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
   const handleDeleteAllStudents = async () => {
     if (confirm("هل أنت متأكد من حذف جميع سجلات التلاميذ؟ لا يمكن التراجع عن هذه الخطوة.")) {
       setLoading(true);
-      const adminId = auth.currentUser?.uid;
       try {
-        const q = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId));
-        const snap = await getDocs(q);
-        
-        if (snap.empty) {
-          alert("لا يوجد تلاميذ لحذفهم");
-          setLoading(false);
-          return;
+        const studentIds = students.map(s => s.id);
+        for (const sid of studentIds) {
+          await api.deleteUser(sid);
         }
-
-        // Use batches
-        let batch = writeBatch(db);
-        let count = 0;
-        
-        for (const docSnap of snap.docs) {
-          batch.delete(docSnap.ref);
-          count++;
-          if (count === 450) { // Stay safe under 500 limit
-            await batch.commit();
-            batch = writeBatch(db);
-            count = 0;
-          }
-        }
-        if (count > 0) await batch.commit();
-
         setStudents([]);
         alert("تم حذف جميع التلاميذ بنجاح");
         await fetchData();
@@ -313,14 +298,14 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
   const handleImportStudents = async () => {
     const lines = importData.split('\n').filter(l => l.trim());
     setLoading(true);
-    const adminId = auth.currentUser?.uid;
+    const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    const adminId = currentUser.adminId || currentUser.id;
     
     // Fetch existing students for lookup
-    const existingSnap = await getDocs(query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', adminId)));
+    const existingUsers = await api.getUsers('student');
     const existingMap = new Map();
-    existingSnap.docs.forEach(d => {
-      const data = d.data();
-      if (data.massarId) existingMap.set(data.massarId, { id: d.id, ...data });
+    existingUsers.forEach((u: any) => {
+      if (u.massarId) existingMap.set(u.massarId, u);
     });
 
     let count = 0;
@@ -334,23 +319,30 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         
         const existing = existingMap.get(massarId);
         const data = {
+          id: existing?.id,
           name,
           firstName,
           lastName,
           massarId,
           role: 'student',
+          adminId: adminId,
           updatedAt: new Date().toISOString(),
           gender: 'ذكور' 
         };
 
         try {
-          if (existing && massarId) {
-            await updateDoc(doc(db, 'users', existing.id), data);
-          } else {
-            await addDoc(collection(db, 'users'), {
+          if (existing) {
+            await api.updateUser(existing.id, {
               ...data,
-              createdAt: new Date().toISOString(),
-              tempPassword: Math.random().toString(36).slice(-8)
+              password: existing.password
+            });
+          } else {
+            const generatedPwd = Math.random().toString(36).slice(-8);
+            await api.createUser({
+              ...data,
+              password: generatedPwd,
+              tempPassword: generatedPwd,
+              createdAt: new Date().toISOString()
             });
           }
           count++;
@@ -379,88 +371,37 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         
         // Clear existing classes and reset teacher assignments using batches
         const cleanUp = async () => {
-          try {
-            const adminIdSafe = auth.currentUser?.uid;
-            if (!adminIdSafe) return;
+          const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+          const adminIdSafe = currentUser.adminId || currentUser.id;
+          if (!adminIdSafe) return;
 
-            // Classes
-            let sC;
-        try {
-          sC = await getDocs(query(collection(db, 'classes'), where('adminId', '==', adminIdSafe)));
-        } catch (e) {
-          handleFirestoreError(e, OperationType.LIST, 'classes');
-          return;
-        }
+          // Delete all classes for this admin
+          for (const c of classes) {
+            await api.deleteClass(c.id);
+          }
 
-            let bC = writeBatch(db);
-            let cC = 0;
-            for (const dC of sC.docs) {
-              bC.delete(dC.ref);
-              cC++;
-              if (cC === 450) { 
-                try {
-                  await bC.commit();
-                } catch (e) {
-                  handleFirestoreError(e, OperationType.WRITE, 'classes-batch-delete');
-                }
-                bC = writeBatch(db); 
-                cC = 0; 
-              }
-            }
-            if (cC > 0) {
-              try {
-                await bC.commit();
-              } catch (e) {
-                handleFirestoreError(e, OperationType.WRITE, 'classes-batch-delete');
-              }
-            }
-
-            // Reset Teachers
-            const qT = query(collection(db, 'users'), where('role', '==', 'teacher'), where('adminId', '==', auth.currentUser?.uid));
-            let sT;
-            try {
-              sT = await getDocs(qT);
-            } catch (e) {
-              handleFirestoreError(e, OperationType.LIST, 'users-teachers');
-              return;
-            }
-
-            let bT = writeBatch(db);
-            let cT = 0;
-            for (const dT of sT.docs) {
-              bT.update(dT.ref, { assignedClasses: [] });
-              cT++;
-              if (cT === 450) { 
-                try {
-                  await bT.commit();
-                } catch (e) {
-                  handleFirestoreError(e, OperationType.WRITE, 'teachers-batch-reset');
-                }
-                bT = writeBatch(db); 
-                cT = 0; 
-              }
-            }
-            if (cT > 0) {
-              try {
-                await bT.commit();
-              } catch (e) {
-                handleFirestoreError(e, OperationType.WRITE, 'teachers-batch-reset');
-              }
-            }
-          } catch (e) {
-             throw e;
+          // Reset all teachers for this admin
+          for (const t of teachers) {
+            await api.updateUser(t.id, { ...t, assignedClasses: [] });
           }
         };
 
         await cleanUp();
         
-        // Fetch existing students to preserve their passwords
-        const existingStudentsQuery = query(collection(db, 'users'), where('role', '==', 'student'), where('adminId', '==', auth.currentUser?.uid));
-        const existingStudentsSnap = await getDocs(existingStudentsQuery);
+        // Fetch existing students to preserve their passwords (in SQL we can just update)
+        const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+        const adminId = currentUser.adminId || currentUser.id;
+        if (!adminId) {
+          alert("خطأ: لم يتم العثور على معرف المدير");
+          setLoading(false);
+          return;
+        }
+
+        const allStudents = await api.getUsers('student');
+        const myStudents = allStudents.filter((s: any) => s.adminId === adminId);
         const existingStudentsMap = new Map();
-        existingStudentsSnap.docs.forEach(doc => {
-          const data = doc.data();
-          if (data.massarId) existingStudentsMap.set(data.massarId, { id: doc.id, ...data });
+        myStudents.forEach((s: any) => {
+          if (s.massarId) existingStudentsMap.set(s.massarId, s);
         });
 
         // Use a local copy to track newly created classes during this import batch
@@ -479,37 +420,67 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
             className = fullData[7][2].toString().trim();
           }
 
-          // Header row search (row 10 or 11/index 9 or 10)
-          const headers = fullData[9] || [];
-          let massarIdx = 1; 
-          let lastNameIdx = 2;   
+          // Try to get Teacher Name from Row 9 or 10 if present (often index 8, 2 or similar)
+          let sheetTeacherName = "";
+          for (let rowIdx = 6; rowIdx < 10; rowIdx++) {
+            const row = fullData[rowIdx];
+            if (!row) continue;
+            for (let colIdx = 0; colIdx < row.length; colIdx++) {
+              const val = row[colIdx]?.toString() || "";
+              if (val.includes("الأستاذ") || val.includes("المدرس")) {
+                sheetTeacherName = row[colIdx + 1]?.toString().trim() || row[colIdx]?.split(":")[1]?.trim() || "";
+              }
+            }
+          }
+
+          // Header row search (usually row 11 -> index 10)
+          let headersIdx = 9;
+          for (let j = 8; j < 12; j++) {
+            if (fullData[j]?.some(h => h?.toString().includes("مسار") || h?.toString().includes("الاسم"))) {
+              headersIdx = j;
+              break;
+            }
+          }
+          
+          const headers = fullData[headersIdx] || [];
+          let massarIdx = -1; 
+          let lastNameIdx = -1;   
           let firstNameIdx = -1;
-          let nameIdx = 2;   
-          let genderIdx = 3; 
-          let birthIdx = 4;  
+          let nameIdx = -1;   
+          let genderIdx = -1; 
+          let birthIdx = -1;  
           let birthPlaceIdx = -1;
 
           headers.forEach((h, idx) => {
             const val = h?.toString().trim();
-            if (val?.includes("مسار")) massarIdx = idx;
-            if (val?.includes("النسب")) lastNameIdx = idx;
-            if (val?.includes("الإسم") || (val?.includes("الاسم") && !val?.includes("كامل"))) firstNameIdx = idx;
-            if (val?.includes("الاسم الكامل")) nameIdx = idx;
-            if (val?.includes("الجنس") || val?.includes("النوع")) genderIdx = idx;
-            if (val?.includes("تاريخ") || val?.includes("الازدياد")) birthIdx = idx;
-            if (val?.includes("مكان") && val?.includes("الازدياد")) birthPlaceIdx = idx;
+            if (!val) return;
+            if (val.includes("رقم") || val.includes("مسار")) massarIdx = idx;
+            if (val.includes("النسب")) lastNameIdx = idx;
+            if (val.includes("الإسم") || (val.includes("الاسم") && !val.includes("كامل"))) firstNameIdx = idx;
+            if (val.includes("الاسم الكامل")) nameIdx = idx;
+            if (val.includes("الجنس") || val.includes("النوع")) genderIdx = idx;
+            if (val.includes("تاريخ") || val.includes("الإزدياد") || val.includes("الازدياد")) birthIdx = idx;
+            if (val.includes("مكان")) birthPlaceIdx = idx;
           });
+
+          // Fallback indexes if not found
+          if (massarIdx === -1) massarIdx = 1;
+          if (nameIdx === -1 && lastNameIdx === -1) nameIdx = 2;
+          if (genderIdx === -1) genderIdx = 3;
+          if (birthIdx === -1) birthIdx = 4;
           
-          // Row 11 is index 10
-          for (let i = 10; i < fullData.length; i++) {
+          // Data rows start after headers
+          for (let i = headersIdx + 1; i < fullData.length; i++) {
             const row = fullData[i];
             if (!row || row.length < 2) continue;
 
             const massarId = row[massarIdx]?.toString().trim();
-            const lastName = row[lastNameIdx]?.toString().trim();
+            if (!massarId || massarId === "رقم مسار" || massarId.length < 5) continue;
+
+            const lastName = lastNameIdx !== -1 ? row[lastNameIdx]?.toString().trim() : "";
             const firstName = firstNameIdx !== -1 ? row[firstNameIdx]?.toString().trim() : "";
-            const name = row[nameIdx]?.toString().trim() || `${lastName} ${firstName}`.trim();
-            const gender = row[genderIdx]?.toString().trim();
+            const name = nameIdx !== -1 ? row[nameIdx]?.toString().trim() : `${lastName} ${firstName}`.trim();
+            const gender = genderIdx !== -1 ? row[genderIdx]?.toString().trim() : "";
             const birthPlace = birthPlaceIdx !== -1 ? row[birthPlaceIdx]?.toString().trim() : "";
             let birthDate = row[birthIdx];
             
@@ -521,60 +492,86 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
               birthDate = birthDate?.toString().trim();
             }
 
-            if (name && massarId && name !== 'الاسم' && massarId !== "") {
+            if (name && massarId) {
               const targetClassName = className || wsname;
               
               // Ensure class exists in 'classes' collection
               let existingClass = currentClasses.find(c => c.name === targetClassName);
-              let classId = existingClass?.id || "";
+              let classId = "";
 
               if (!existingClass) {
-                let newClassRef;
-                try {
-                  newClassRef = await addDoc(collection(db, 'classes'), {
-                    name: targetClassName,
-                    teacherId: '',
-                    teacherName: 'غير محدد',
-                    adminId: auth.currentUser?.uid
-                  });
-                } catch (e) {
-                  handleFirestoreError(e, OperationType.WRITE, 'classes');
-                  return;
+                // Find teacher by name if found in sheet
+                let matchedTeacherId = "";
+                let matchedTeacherName = sheetTeacherName || "غير محدد";
+                
+                if (sheetTeacherName) {
+                    const normalizedSheetName = sheetTeacherName.replace(/[أإآ]/g, 'ا').replace(/\s+/g, '').trim();
+                    const teacher = teachers.find(t => {
+                        const normalizedTName = t.name.replace(/[أإآ]/g, 'ا').replace(/\s+/g, '').trim();
+                        return normalizedTName.includes(normalizedSheetName) || normalizedSheetName.includes(normalizedTName);
+                    });
+                    if (teacher) {
+                        matchedTeacherId = teacher.id;
+                        matchedTeacherName = teacher.name;
+                    }
                 }
-                classId = newClassRef.id;
-                const newClass = { id: classId, name: targetClassName };
-                currentClasses.push(newClass);
+
+                const newClass = await api.createClass({
+                  name: targetClassName,
+                  teacherId: matchedTeacherId,
+                  teacherName: matchedTeacherName,
+                  adminId: adminId
+                });
+                classId = newClass.id;
+                existingClass = { id: classId, name: targetClassName };
+                currentClasses.push(existingClass);
+
+                // Update teacher's assigned classes if teacher found
+                if (matchedTeacherId) {
+                    const teacher = teachers.find(t => t.id === matchedTeacherId);
+                    if (teacher) {
+                        const currentRaw = teacher.assignedClasses || [];
+                        const currentAssigned = Array.isArray(currentRaw) ? currentRaw : (typeof currentRaw === 'string' ? JSON.parse(currentRaw || '[]') : []);
+                        if (!currentAssigned.includes(classId)) {
+                             await api.updateUser(matchedTeacherId, {
+                                ...teacher,
+                                assignedClasses: [...currentAssigned, classId]
+                            });
+                        }
+                    }
+                }
+              } else {
+                classId = existingClass.id;
               }
 
               const existingStudent = existingStudentsMap.get(massarId);
+              const generatedPwd = existingStudent?.password || Math.random().toString(36).slice(-8);
               
               const studentData = {
                 name,
                 firstName,
                 lastName,
                 massarId,
+                username: massarId,
                 gender: gender || '',
                 birthDate: birthDate || '',
                 birthPlace: birthPlace || '',
                 className: targetClassName,
                 classId: classId,
                 role: 'student',
-                adminId: auth.currentUser?.uid,
-                updatedAt: new Date().toISOString()
+                adminId: adminId,
+                updatedAt: new Date().toISOString(),
+                password: generatedPwd,
+                tempPassword: generatedPwd
               };
 
-              try {
-                if (existingStudent) {
-                  await updateDoc(doc(db, 'users', existingStudent.id), studentData);
-                } else {
-                  await addDoc(collection(db, 'users'), {
-                    ...studentData,
-                    createdAt: new Date().toISOString(),
-                    tempPassword: Math.random().toString(36).slice(-8)
-                  });
-                }
-              } catch (e) {
-                handleFirestoreError(e, OperationType.WRITE, existingStudent ? 'users-student-update' : 'users-student-create');
+              if (existingStudent) {
+                await api.updateUser(existingStudent.id, studentData);
+              } else {
+                await api.createUser({
+                  ...studentData,
+                  createdAt: new Date().toISOString()
+                });
               }
             }
           }
@@ -585,13 +582,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
         alert("تم استيراد كافة البيانات بنجاح من جميع الأوراق");
       } catch (err: any) {
         console.error("Excel import error:", err);
-        try {
-          // If it's a JSON error from handleFirestoreError, parse it
-          const detail = JSON.parse(err.message);
-          alert(`خطأ في صلاحيات قاعدة البيانات أثناء الاستيراد: ${detail.operationType} على ${detail.path}`);
-        } catch (e) {
-          alert("خطأ في قراءة ملف الإكسيل أو صلاحيات قاعدة البيانات");
-        }
+        alert("خطأ في قراءة ملف الإكسيل أو الاتصال بالخادم");
       }
       setLoading(false);
     };
@@ -604,7 +595,8 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
 
   const handleSetPassword = async (pwd: string) => {
     try {
-      await updateDoc(doc(db, 'users', pwdModal.userId), { initialPassword: pwd });
+      const user = teachers.find(t => t.id === pwdModal.userId);
+      await api.updateUser(pwdModal.userId, { ...user, password: pwd, tempPassword: pwd });
       setPwdModal({ ...pwdModal, isOpen: false });
       fetchData();
     } catch (e) {
@@ -640,44 +632,30 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
 
     try {
       if (type === 'user') {
-        await deleteDoc(doc(db, 'users', id));
+        await api.deleteUser(id);
         if (editingTeacher?.id === id) setEditingTeacher(null);
         if (editingStudent?.id === id) setEditingStudent(null);
         await fetchData();
       } else {
-        // Delete the class logic
         if (!id) return;
-        await deleteDoc(doc(db, 'classes', id));
+        await api.deleteClass(id);
         
-        // Clear this class assignment from all students
-        const q = query(collection(db, 'users'), where('classId', '==', id));
-        const snap = await getDocs(q);
-        
-        if (!snap.empty) {
-          let batch = writeBatch(db);
-          let count = 0;
-          for (const docSnap of snap.docs) {
-            batch.update(docSnap.ref, { classId: '', className: 'غير محدد' });
-            count++;
-            if (count === 450) {
-              await batch.commit();
-              batch = writeBatch(db);
-              count = 0;
-            }
-          }
-          if (count > 0) await batch.commit();
+        // Classes logic for resetting students/teachers
+        const studentsInClass = students.filter(s => s.classId === id);
+        for (const s of studentsInClass) {
+          await api.updateUser(s.id, { ...s, classId: '', className: 'غير محدد' });
         }
 
-        // Clear this class from teachers who were assigned to it
-        const qT = query(collection(db, 'users'), where('role', '==', 'teacher'));
-        const snapT = await getDocs(qT);
-        for (const teacherDoc of snapT.docs) {
-          const data = teacherDoc.data();
-          if (data.assignedClasses?.includes(id)) {
-            await updateDoc(teacherDoc.ref, {
-              assignedClasses: data.assignedClasses.filter((cid: string) => cid !== id)
-            });
-          }
+        const teachersWithClass = teachers.filter(t => {
+          const assigned = Array.isArray(t.assignedClasses) ? t.assignedClasses : (typeof t.assignedClasses === 'string' ? JSON.parse(t.assignedClasses || '[]') : []);
+          return assigned.includes(id);
+        });
+        for (const t of teachersWithClass) {
+          const assigned = Array.isArray(t.assignedClasses) ? t.assignedClasses : (typeof t.assignedClasses === 'string' ? JSON.parse(t.assignedClasses || '[]') : []);
+          await api.updateUser(t.id, {
+            ...t,
+            assignedClasses: assigned.filter((cid: string) => cid !== id)
+          });
         }
 
         await fetchData();
@@ -900,31 +878,69 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
 
       {activeTab === 'dashboard' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-8">
-          <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="bg-white p-6 lg:p-8 rounded-[32px] lg:rounded-[40px] card-shadow border border-slate-100 group hover:border-blue-200 transition-all">
+          <motion.div 
+            initial={{ y: 20, opacity: 0 }} 
+            animate={{ y: 0, opacity: 1 }} 
+            onClick={() => setActiveTab('teachers')}
+            className="bg-white p-6 lg:p-8 rounded-[32px] lg:rounded-[40px] card-shadow border border-slate-100 group hover:border-blue-200 transition-all cursor-pointer"
+          >
             <div className="w-12 h-12 lg:w-16 lg:h-16 bg-blue-50 text-blue-600 rounded-2xl lg:rounded-3xl flex items-center justify-center mb-4 lg:mb-6 group-hover:scale-110 transition-transform">
               <Users size={24} className="lg:hidden" />
               <Users size={32} className="hidden lg:block" />
             </div>
-            <h3 className="text-slate-400 font-bold text-xs lg:text-sm mb-1">إجمالي الأساتذة</h3>
-            <div className="text-4xl lg:text-5xl font-black text-slate-900">{teachers.length}</div>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-slate-400 font-bold text-xs lg:text-sm mb-1">إجمالي الأساتذة</h3>
+                <div className="text-4xl lg:text-5xl font-black text-slate-900">{teachers.length}</div>
+              </div>
+              <div className="bg-blue-600 p-2 rounded-xl text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                <ChevronLeft size={20} />
+              </div>
+            </div>
           </motion.div>
 
-          <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.1 }} className="bg-white p-6 lg:p-8 rounded-[32px] lg:rounded-[40px] card-shadow border border-slate-100 group hover:border-indigo-200 transition-all">
+          <motion.div 
+            initial={{ y: 20, opacity: 0 }} 
+            animate={{ y: 0, opacity: 1 }} 
+            transition={{ delay: 0.1 }} 
+            onClick={() => setActiveTab('students')}
+            className="bg-white p-6 lg:p-8 rounded-[32px] lg:rounded-[40px] card-shadow border border-slate-100 group hover:border-indigo-200 transition-all cursor-pointer"
+          >
             <div className="w-12 h-12 lg:w-16 lg:h-16 bg-indigo-50 text-indigo-600 rounded-2xl lg:rounded-3xl flex items-center justify-center mb-4 lg:mb-6 group-hover:scale-110 transition-transform">
               <GraduationCap size={24} className="lg:hidden" />
               <GraduationCap size={32} className="hidden lg:block" />
             </div>
-            <h3 className="text-slate-400 font-bold text-xs lg:text-sm mb-1">إجمالي التلاميذ</h3>
-            <div className="text-4xl lg:text-5xl font-black text-slate-900">{students.length}</div>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-slate-400 font-bold text-xs lg:text-sm mb-1">إجمالي التلاميذ</h3>
+                <div className="text-4xl lg:text-5xl font-black text-slate-900">{students.length}</div>
+              </div>
+              <div className="bg-indigo-600 p-2 rounded-xl text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                <ChevronLeft size={20} />
+              </div>
+            </div>
           </motion.div>
 
-          <motion.div initial={{ y: 20, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.2 }} className="bg-white p-6 lg:p-8 rounded-[32px] lg:rounded-[40px] card-shadow border border-slate-100 group hover:border-emerald-200 transition-all sm:col-span-2 lg:col-span-1">
+          <motion.div 
+            initial={{ y: 20, opacity: 0 }} 
+            animate={{ y: 0, opacity: 1 }} 
+            transition={{ delay: 0.2 }} 
+            onClick={() => setActiveTab('classes')}
+            className="bg-white p-6 lg:p-8 rounded-[32px] lg:rounded-[40px] card-shadow border border-slate-100 group hover:border-emerald-200 transition-all cursor-pointer sm:col-span-2 lg:col-span-1"
+          >
             <div className="w-12 h-12 lg:w-16 lg:h-16 bg-emerald-50 text-emerald-600 rounded-2xl lg:rounded-3xl flex items-center justify-center mb-4 lg:mb-6 group-hover:scale-110 transition-transform">
               <BookOpen size={24} className="lg:hidden" />
               <BookOpen size={32} className="hidden lg:block" />
             </div>
-            <h3 className="text-slate-400 font-bold text-xs lg:text-sm mb-1">إجمالي الأقسام</h3>
-            <div className="text-4xl lg:text-5xl font-black text-slate-900">{classes.length}</div>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-slate-400 font-bold text-xs lg:text-sm mb-1">إجمالي الأقسام</h3>
+                <div className="text-4xl lg:text-5xl font-black text-slate-900">{classes.length}</div>
+              </div>
+              <div className="bg-emerald-600 p-2 rounded-xl text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                <ChevronLeft size={20} />
+              </div>
+            </div>
           </motion.div>
         </div>
       )}
@@ -976,7 +992,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                             type="checkbox" 
                             name="assignedClasses" 
                             value={c.id} 
-                            defaultChecked={editingTeacher?.assignedClasses?.includes(c.id)}
+                            defaultChecked={editingTeacher ? (Array.isArray(editingTeacher.assignedClasses) ? editingTeacher.assignedClasses.includes(c.id) : (typeof editingTeacher.assignedClasses === 'string' ? JSON.parse(editingTeacher.assignedClasses || '[]').includes(c.id) : false)) : false}
                             className="rounded text-blue-600 focus:ring-blue-500"
                           />
                           <span className="text-xs font-bold text-slate-600">{c.name}</span>
@@ -1016,7 +1032,7 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                           <td className="px-6 py-5">
                             <div className="font-bold text-slate-900">{t.name}</div>
                             <div className="flex flex-wrap gap-1 mt-2">
-                              {(t.assignedClasses || []).map((cid: string, cidx: number) => {
+                              {(Array.isArray(t.assignedClasses) ? t.assignedClasses : (typeof t.assignedClasses === 'string' ? JSON.parse(t.assignedClasses || '[]') : [])).map((cid: string, cidx: number) => {
                                 const c = classes.find(c => c.id === cid);
                                 return c ? (
                                   <span key={`${cid}-${cidx}`} className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded-md text-[9px] font-black">
@@ -1032,14 +1048,20 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                           </td>
                           <td className="px-6 py-5 text-sm font-bold text-slate-700">{t.username || '-'}</td>
                           <td className="px-6 py-5 text-sm text-slate-500">{t.email || '-'}</td>
-                          <td className="px-6 py-5">
-                            <button 
-                              onClick={() => setPwdModal({ isOpen: true, userId: t.id, userName: t.name, currentPwd: t.initialPassword })}
-                              className={`flex items-center gap-2 text-[10px] font-bold px-3 py-2 rounded-xl transition-all ${t.initialPassword ? 'bg-blue-50 text-blue-700' : 'bg-slate-50 text-slate-400 hover:text-blue-600'}`}
-                            >
-                              <Key size={14} /> 
-                              {t.initialPassword ? t.initialPassword : 'منح كلمة مرور'}
-                            </button>
+                                  <td className="px-6 py-5">
+                            <div className="flex items-center gap-2">
+                              <span className="px-3 py-1.5 bg-emerald-50 text-emerald-700 rounded-lg text-[10px] font-bold border border-emerald-100">
+                                {t.tempPassword || '---'}
+                              </span>
+                              {!t.tempPassword && (
+                                <button 
+                                  onClick={() => setPwdModal({ isOpen: true, userId: t.id, userName: t.name, currentPwd: '' })}
+                                  className="p-1.5 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100"
+                                >
+                                  <Key size={12} />
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td className="px-6 py-5 text-center">
                             <div className="flex items-center justify-center gap-2">
@@ -1116,13 +1138,19 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex flex-wrap gap-2">
-                            {teachers.filter(t => t.assignedClasses?.includes(c.id)).map((teacher, idx) => (
+                            {teachers.filter(t => {
+                              const assigned = Array.isArray(t.assignedClasses) ? t.assignedClasses : (typeof t.assignedClasses === 'string' ? JSON.parse(t.assignedClasses || '[]') : []);
+                              return assigned.includes(c.id);
+                            }).map((teacher, idx) => (
                               <div key={`${teacher.id}-${idx}`} className="flex flex-col bg-slate-50 border border-slate-100 p-2 rounded-xl">
                                 <span className="text-[10px] font-bold text-slate-900 leading-tight">{teacher.name}</span>
                                 <span className="text-[9px] text-blue-600 font-medium">{teacher.subject || 'بدون مادة'}</span>
                               </div>
                             ))}
-                            {teachers.filter(t => t.assignedClasses?.includes(c.id)).length === 0 && (
+                            {teachers.filter(t => {
+                              const assigned = Array.isArray(t.assignedClasses) ? t.assignedClasses : (typeof t.assignedClasses === 'string' ? JSON.parse(t.assignedClasses || '[]') : []);
+                              return assigned.includes(c.id);
+                            }).length === 0 && (
                               <span className="text-xs text-slate-400">لم يتم تعيين أساتذة بعد</span>
                             )}
                           </div>
@@ -1139,7 +1167,10 @@ export function AdminDashboard({ initialTab }: { initialTab?: 'teachers' | 'stud
                             defaultValue=""
                           >
                              <option value="">+ إضافة أستاذ...</option>
-                             {teachers.filter(t => !t.assignedClasses?.includes(c.id)).map(t => (
+                             {teachers.filter(t => {
+                               const assigned = Array.isArray(t.assignedClasses) ? t.assignedClasses : (typeof t.assignedClasses === 'string' ? JSON.parse(t.assignedClasses || '[]') : []);
+                               return !assigned.includes(c.id);
+                             }).map(t => (
                                <option key={t.id} value={t.id}>{t.name} ({t.subject || 'بدون مادة'})</option>
                              ))}
                           </select>

@@ -5,10 +5,7 @@ import {
   TrendingDown, TrendingUp, Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, auth } from '../lib/firebase';
-import { 
-  collection, query, where, getDocs, orderBy, limit 
-} from 'firebase/firestore';
+import { api } from '../services/api';
 
 export function StudentAttendance({ user }: { user: any }) {
   const [history, setHistory] = useState<any[]>([]);
@@ -27,25 +24,18 @@ export function StudentAttendance({ user }: { user: any }) {
   const fetchAttendance = async () => {
     setLoading(true);
     try {
-      const q = query(
-        collection(db, 'attendance'), 
-        where('classId', '==', user.classId),
-        orderBy('submittedAt', 'desc'),
-        limit(50)
-      );
-      const snap = await getDocs(q);
+      const allAttendance = await api.getAttendance(user.classId);
       
       const studentRecords: any[] = [];
       let absentCount = 0;
       let lateCount = 0;
       let presentCount = 0;
 
-      snap.docs.forEach(doc => {
-        const data = doc.data();
+      allAttendance.forEach((data: any) => {
         const myRecord = data.records?.find((r: any) => r.studentId === user.id);
         if (myRecord) {
           studentRecords.push({
-            id: doc.id,
+            id: data.id,
             date: data.date,
             session: data.session,
             teacherName: data.teacherName,

@@ -1,69 +1,63 @@
 import React, { useState, useEffect } from 'react';
 import { Bell, Send, Image as ImageIcon, Trash2, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { 
-  collection, query, where, orderBy, onSnapshot, 
-  addDoc, deleteDoc, doc, getDocs 
-} from 'firebase/firestore';
+import { api } from '../services/api';
 
 export function NewsManager({ user }: any) {
   const [newsList, setNewsList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [teacherClasses, setTeacherClasses] = useState<any[]>([]);
 
-  useEffect(() => {
-    const fetchClasses = async () => {
-      if (!user?.id) return;
-      try {
-        if (user.role === 'admin') {
-          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.id)));
-          setTeacherClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        } else if (user.role === 'teacher') {
-          // Re-fetch teacher to get updated assignedClasses
-          const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', user.email)));
-          if (!userSnap.empty) {
-            const userData = userSnap.docs[0].data();
-            const currentAssignedClasses = userData.assignedClasses || [];
-            
-            if (currentAssignedClasses.length > 0) {
-              const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
-              const fetchedClasses = snapClasses.docs
-                .map(d => ({ id: d.id, ...d.data() }))
-                .filter(c => currentAssignedClasses.includes(c.id));
-              setTeacherClasses(fetchedClasses);
-            }
+  const fetchClasses = async () => {
+    if (!user?.id) return;
+    try {
+      const role = user.role?.toLowerCase();
+      if (role === 'admin') {
+        const classes = await api.getClasses(user.id);
+        setTeacherClasses(classes);
+      } else if (role === 'teacher') {
+        const teacherData = await api.getUsers('teacher');
+        const myTeacher = teacherData.find((t: any) => t.id === user.id);
+        if (myTeacher) {
+          const rawAssigned = myTeacher.assignedClasses || [];
+          const currentAssignedClasses = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
+          if (currentAssignedClasses.length > 0) {
+            const allClasses = await api.getClasses(user.adminId);
+            setTeacherClasses(allClasses.filter((c: any) => currentAssignedClasses.includes(c.id)));
           }
         }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, 'classes');
       }
-    };
-    fetchClasses();
-  }, [user.id, user.role]);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const fetchNews = async () => {
+    try {
+      const allNews = await api.getNews();
+      let filtered = [];
+      const adminId = user.adminId || user.id;
+      const role = user.role?.toLowerCase();
+
+      if (role === 'admin') {
+        filtered = allNews.filter((n: any) => n.adminId === user.id || n.authorId === user.id);
+      } else if (role === 'teacher') {
+        filtered = allNews.filter((n: any) => n.authorId === user.id);
+      } else {
+        filtered = allNews.filter((n: any) => n.classId === 'all' || n.classId === user.classId);
+      }
+      setNewsList(filtered);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    if (!user?.id) return;
-    let q;
-    const adminId = user.adminId;
-    if (user.role === 'admin') {
-      q = query(collection(db, 'announcements'), where('adminId', '==', user.id), orderBy('createdAt', 'desc'));
-    } else if (user.role === 'teacher') {
-      q = query(collection(db, 'announcements'), where('adminId', '==', adminId), where('authorId', '==', user.id), orderBy('createdAt', 'desc'));
-    } else {
-      if (!user.classId) return;
-      q = query(collection(db, 'announcements'), where('adminId', '==', adminId), where('classId', 'in', [user.classId, 'all']), orderBy('createdAt', 'desc'));
-    }
-
-    const unsubscribe = onSnapshot(q, (snap) => {
-      setNewsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      setLoading(false);
-    }, (err) => {
-      handleFirestoreError(err, OperationType.GET, 'announcements');
-    });
-
-    return () => unsubscribe();
-  }, [user.id, user.classId]);
+    fetchClasses();
+    fetchNews();
+  }, [user.id, user.role, user.classId]);
 
   const addPost = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -71,32 +65,32 @@ export function NewsManager({ user }: any) {
     const title = f.get('title') as string;
     const content = f.get('content') as string;
     const classId = f.get('classId') as string;
-    const path = 'announcements';
 
     try {
-      await addDoc(collection(db, path), {
+      await api.createNews({
         title,
         content,
         authorId: user.id,
         authorName: user.name,
-        adminId: user.adminId || '',
+        adminId: user.adminId || user.id,
         classId: classId || 'all',
         createdAt: new Date().toISOString(),
         date: new Date().toLocaleDateString('ar-DZ')
       });
       (e.target as HTMLFormElement).reset();
+      fetchNews();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      alert("خطأ في النشر");
     }
   };
 
   const deletePost = async (id: string) => {
     if (confirm('هل أنت متأكد من حذف هذا الإعلان؟')) {
-      const path = `announcements/${id}`;
       try {
-        await deleteDoc(doc(db, 'announcements', id));
+        await api.deleteNews(id);
+        fetchNews();
       } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
+        alert("خطأ في الحذف");
       }
     }
   };
@@ -104,7 +98,7 @@ export function NewsManager({ user }: any) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-5 gap-8" dir="rtl">
       {/* Post Form */}
-      {user.role !== 'student' && (
+      {user.role?.toLowerCase() !== 'student' && (
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white p-8 rounded-[32px] card-shadow border border-slate-100">
              <div className="flex items-center gap-4 mb-8">
@@ -140,7 +134,7 @@ export function NewsManager({ user }: any) {
       )}
 
       {/* Feed Preview */}
-      <div className={user.role === 'student' ? "lg:col-span-5 space-y-6" : "lg:col-span-3 space-y-6"}>
+      <div className={user.role?.toLowerCase() === 'student' ? "lg:col-span-5 space-y-6" : "lg:col-span-3 space-y-6"}>
         <h3 className="text-lg font-bold text-slate-800 mr-2">المستجدات الحالية</h3>
         <div className="space-y-4">
           <AnimatePresence>

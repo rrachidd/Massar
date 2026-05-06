@@ -2,12 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AIExamGenerator } from './AIExamGenerator';
 import { Plus, Trash2, Edit, FileText, Download, Upload, User, Clock, BookOpen, CheckSquare, ListTodo, ChevronRight, ChevronLeft, HelpCircle, Sparkles, Printer } from 'lucide-react';
 import { motion } from 'motion/react';
-import { db, storage, auth, handleFirestoreError, OperationType } from '../lib/firebase';
-import { 
-  collection, query, where, orderBy, onSnapshot, 
-  getDoc, addDoc, deleteDoc, doc, getDocs, serverTimestamp, updateDoc 
-} from 'firebase/firestore';
-import { ref, uploadBytesResumable, getDownloadURL, uploadBytes, deleteObject } from 'firebase/storage';
+import { api } from '../services/api';
 import { QuizQuestion, Exam, QuizResult } from '../types';
 
 export function ExamManager({ user }: any) {
@@ -45,165 +40,76 @@ export function ExamManager({ user }: any) {
     fetchTeacherClasses();
   }, [user.id]);
 
-  useEffect(() => {
-    if (!user?.id) return;
-    let q;
-    const adminId = user.adminId;
-    if (user.role === 'admin') {
-      q = query(collection(db, 'exams'), where('adminId', '==', user.id), orderBy('createdAt', 'desc'));
-    } else if (user.role === 'teacher') {
-      q = query(collection(db, 'exams'), where('adminId', '==', adminId || ''), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
-    } else {
-      if (!user.classId) {
-        setLoading(false);
-        return;
-      }
-      q = query(collection(db, 'exams'), where('adminId', '==', adminId || ''), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
-    }
+  const fetchExams = async () => {
+    setLoading(true);
+    try {
+      const allExams = await api.getExams();
+      let filtered = [];
+      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+      const adminId = user.adminId || currentUser.adminId || currentUser.id;
 
-    const unsubscribe = onSnapshot(q, (snap) => {
-      setExamsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      if (user.role === 'admin') {
+        filtered = allExams.filter((e: any) => e.adminId === user.id);
+      } else if (user.role === 'teacher') {
+        filtered = allExams.filter((e: any) => e.teacherId === user.id);
+      } else {
+        filtered = allExams.filter((e: any) => e.classId === user.classId);
+      }
+      setExamsList(filtered);
+    } catch (e) {
+      console.error(e);
+    } finally {
       setLoading(false);
-    }, (err) => {
-      handleFirestoreError(err, OperationType.GET, 'exams');
-    });
+    }
+  };
 
-    return () => unsubscribe();
-  }, [user.id, user.classId]);
+  const fetchSubmissions = async () => {
+    try {
+      const allSubmissions = await api.getQuizResults();
+      let filtered = [];
+      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+      const sid = user.id || currentUser.id;
+
+      if (user.role === 'admin') {
+        filtered = allSubmissions.filter((s: any) => s.adminId === user.id);
+      } else if (user.role === 'teacher') {
+        filtered = allSubmissions.filter((s: any) => s.teacherId === user.id);
+      } else {
+        filtered = allSubmissions.filter((s: any) => s.studentId === sid);
+      }
+      setSubmissions(filtered);
+    } catch (e) {
+      console.error(e);
+    }
+  };
 
   useEffect(() => {
-    if (!user?.id) return;
-    
-    // Fetch submissions
-    let q;
-    const adminId = user.adminId;
-    if (user.role === 'admin') {
-      q = query(collection(db, 'quiz_results'), where('adminId', '==', user.id), orderBy('submittedAt', 'desc'));
-    } else if (user.role === 'teacher') {
-      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId || ''), where('teacherId', '==', user.id), orderBy('submittedAt', 'desc'));
-    } else {
-      // Student: only see own results
-      const sid = user.id || user.docId || '';
-      if (!sid) return;
-      q = query(collection(db, 'quiz_results'), where('adminId', '==', adminId || ''), where('studentId', '==', sid), orderBy('submittedAt', 'desc'));
-    }
-    
-    const unsubscribe = onSnapshot(q, (snap) => {
-      setSubmissions(snap.docs.map(d => ({ id: d.id, ...d.data() } as QuizResult)));
-    }, (err) => {
-      console.warn("Submissions fetch error:", err);
-      // Fallback for teachers to see all if index is missing
-      if (user.role === 'teacher' && err.message.includes('index')) {
-         onSnapshot(query(collection(db, 'quiz_results'), orderBy('submittedAt', 'desc')), (s) => {
-            setSubmissions(s.docs.map(d => ({ id: d.id, ...d.data() } as QuizResult)));
-         });
-      }
-    });
-
-    return () => unsubscribe();
-  }, [user.id, user.role]);
+    fetchExams();
+    fetchSubmissions();
+  }, [user.id, user.role, user.classId]);
 
   const fetchTeacherClasses = async () => {
     if (!user?.id) return;
     try {
-      const userDoc = await getDoc(doc(db, 'users', user.id));
-      if (userDoc.exists()) {
-        const userData = userDoc.data();
-        const currentAssignedClasses = userData.assignedClasses || [];
-        
-        if (currentAssignedClasses.length > 0) {
-          // Optimization: Only fetch classes for this admin
-          const snapClasses = await getDocs(query(
-            collection(db, 'classes'), 
-            where('adminId', '==', user.adminId || '')
-          ));
-          const fetchedClasses = snapClasses.docs
-            .map(d => ({ id: d.id, ...d.data() }))
-            .filter(c => currentAssignedClasses.includes(c.id));
-          setTeacherClasses(fetchedClasses);
-        }
+      const teacherData = await api.getUsers('teacher');
+      const myTeacher = teacherData.find((t: any) => t.id === user.id);
+      if (myTeacher) {
+        const rawAssigned = myTeacher.assignedClasses || [];
+        const assignedClassIds = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
+        const allClasses = await api.getClasses(user.adminId);
+        setTeacherClasses(allClasses.filter((c: any) => assignedClassIds.includes(c.id)));
       }
     } catch (e) {
-      handleFirestoreError(e, OperationType.LIST, 'classes');
+      console.error(e);
     }
   };
 
   const handleAddExam = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    const path = 'exams';
     try {
-      let fileUrl = '#';
-      
-      if (examType === 'file' && selectedFile) {
-        if (selectedFile.size > 15 * 1024 * 1024) {
-          if (!confirm("حجم الملف كبير جداً (أكثر من 15 ميجابايت). قد يفشل الرفع أو يستغرق وقتاً طويلاً. هل تريد الاستمرار؟")) {
-            return;
-          }
-        }
-        setUploading(true);
-        setUploadProgress(0);
-        setUploadStatus('جاري التحضير...');
-        
-        try {
-          console.log("Starting exam upload:", selectedFile.name, "Size:", selectedFile.size);
-          const fileNameSafe = `${Date.now()}_${selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-          const storageRef = ref(storage, `exams/${fileNameSafe}`);
-          
-          if (selectedFile.size < 512 * 1024) {
-             setUploadStatus('جاري الرفع السريع...');
-             const uploadResult = await uploadBytes(storageRef, selectedFile);
-             setUploadStatus('جاري الحصول على الرابط...');
-             fileUrl = await getDownloadURL(uploadResult.ref);
-          } else {
-             const uploadTask = uploadBytesResumable(storageRef, selectedFile);
-
-             fileUrl = await new Promise<string>((resolve, reject) => {
-               const timeout = setTimeout(() => {
-                 uploadTask.cancel();
-                 reject(new Error("انتهت مهلة الرفع. يرجى التحقق من جودة الإنترنت."));
-               }, 600000); // 10 minutes
-
-               uploadTask.on('state_changed', 
-                 (snapshot) => {
-                   const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                   setUploadProgress(Math.round(progress));
-                   setUploadStatus(`جاري الرفع: ${Math.round(progress)}%`);
-                 }, 
-                 (error) => {
-                   clearTimeout(timeout);
-                   console.error("Exam upload error details:", error.code, error.message);
-                   if (error.code === 'storage/unauthorized') {
-                     reject(new Error("لا تملك صلاحية رفع الملفات. يرجى مراجعة إعدادات Firebase Storage rules."));
-                   } else if (error.code === 'storage/canceled') {
-                     reject(new Error("تم إلغاء الرفع. قد يكون ذلك بسبب بطء الاتصال أو انتهاء المهلة."));
-                   } else {
-                     reject(error);
-                   }
-                 }, 
-                 async () => {
-                   clearTimeout(timeout);
-                   setUploadStatus('جاري المعالجة النهائية...');
-                   try {
-                     const url = await getDownloadURL(uploadTask.snapshot.ref);
-                     console.log("Exam upload complete:", url);
-                     resolve(url);
-                   } catch (urlErr) {
-                     reject(urlErr);
-                   }
-                 }
-               );
-             });
-          }
-        } catch (uploadErr: any) {
-          console.error("Critical exam upload error:", uploadErr);
-          alert(`فشل رفع ملف الامتحان: ${uploadErr.message}`);
-          setUploading(false);
-          return;
-        }
-      }
-
-      await addDoc(collection(db, path), {
+      setUploading(true);
+      await api.createExam({
         type: examType,
         title: f.get('title'),
         subject: f.get('subject'),
@@ -211,19 +117,16 @@ export function ExamManager({ user }: any) {
         classId: f.get('classId'),
         teacherId: user.id,
         adminId: user.adminId || '',
-        createdAt: serverTimestamp(),
-        pdfUrl: fileUrl,
-        fileUrl: fileUrl, // Keep both for safety
-        questions: examType === 'quiz' ? questions : [],
-        submissions: []
+        createdAt: new Date().toISOString(),
+        pdfUrl: f.get('pdfUrl') || '#',
+        questions: examType === 'quiz' ? questions : []
       });
       setIsAdding(false);
       setQuestions([]);
       setExamType('file');
-      setSelectedFile(null);
-      setUploadProgress(0);
+      fetchExams();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      alert("Error adding exam");
     } finally {
       setUploading(false);
     }
@@ -269,33 +172,28 @@ export function ExamManager({ user }: any) {
       if (answers[idx] === q.correctAnswer) score++;
     });
 
+    const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
     const result: QuizResult = {
-      examId: takingQuiz.id,
-      studentId: auth.currentUser?.uid || user.id || user.docId,
-      studentName: user.name,
-      teacherId: takingQuiz.teacherId,
-      classId: takingQuiz.classId,
-      adminId: user.adminId || '',
+      examId: takingQuiz.id || '',
+      studentId: user.id || currentUser.id,
+      studentName: user.name || currentUser.name,
+      teacherId: takingQuiz.teacherId || '',
+      classId: takingQuiz.classId || '',
+      adminId: user.adminId || currentUser.adminId || '',
       score,
       totalQuestions: takingQuiz.questions?.length || 0,
       answers,
-      submittedAt: serverTimestamp()
+      submittedAt: new Date().toISOString()
     };
 
     try {
-      console.log("Submitting quiz result:", result);
-      // Optimistic transition
       setQuizScore(score);
       setQuizFinished(true);
-      
-      // Perform write in background
-      await addDoc(collection(db, 'quiz_results'), result);
-      console.log("Quiz result submitted successfully (background).");
+      await api.createQuizResult(result);
+      fetchSubmissions();
     } catch (err) {
       console.error("Quiz submission error:", err);
-      // If write fails, we might want to inform the user but since we already showed success...
-      // Maybe we keep a "retry" mechanism or just warn.
-      handleFirestoreError(err, OperationType.CREATE, 'quiz_results');
+      alert("خطأ في إرسال النتيجة");
     } finally {
       setSubmittingQuiz(false);
     }
@@ -306,39 +204,13 @@ export function ExamManager({ user }: any) {
 
   const handleDeleteExam = async (exam: any) => {
     if (!exam?.id || deletingId) return;
-
-    const path = `exams/${exam.id}`;
     try {
       setDeletingId(exam.id);
-      console.log("Starting deletion sequence for exam:", exam.id);
-      
-      // 1. Storage Cleanup First (optional catch)
-      if (exam.fileUrl && exam.fileUrl.includes('firebasestorage.googleapis.com')) {
-        try {
-          const decodedUrl = decodeURIComponent(exam.fileUrl);
-          const fileNameWithParams = decodedUrl.split('/o/')[1];
-          const fileName = fileNameWithParams ? fileNameWithParams.split('?')[0] : null;
-
-          if (fileName) {
-            const fileRef = ref(storage, fileName);
-            await deleteObject(fileRef).catch(serr => {
-              console.warn("Storage deletion ignored (might not exist):", serr.message);
-            });
-          }
-        } catch (storageErr) {
-           console.warn("Could not parse storage URL for deletion:", storageErr);
-        }
-      }
-
-      // 2. Firestore Document Removal
-      await deleteDoc(doc(db, 'exams', exam.id));
-      console.log("Exam successfully removed from Firestore.");
+      await api.deleteExam(exam.id);
       setShowConfirmDelete(null);
-
+      fetchExams();
     } catch (err: any) {
-      console.error("Critical Deletion Failure:", err);
-      alert(`عذراً، فشل حذف الامتحان: ${err.message || 'خطأ في النظام'}`);
-      handleFirestoreError(err, OperationType.DELETE, path);
+      alert("خطأ في الحذف");
     } finally {
       setDeletingId(null);
     }
@@ -358,8 +230,6 @@ export function ExamManager({ user }: any) {
     if (!editingExam) return;
 
     const f = new FormData(e.currentTarget);
-    const path = `exams/${editingExam.id}`;
-    
     try {
       setUploading(true);
       const updates: any = {
@@ -374,46 +244,16 @@ export function ExamManager({ user }: any) {
       const pdfUrl = f.get('pdfUrl');
       if (pdfUrl) {
         updates.pdfUrl = pdfUrl;
-        updates.fileUrl = pdfUrl;
       }
 
-      if (examType === 'file' && selectedFile) {
-        setUploadStatus('جاري رفع الملف الجديد...');
-        const fileNameSafe = `${Date.now()}_${selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const storageRef = ref(storage, `exams/${fileNameSafe}`);
-        
-        let downloadUrl = '';
-        if (selectedFile.size < 512 * 1024) {
-           const uploadResult = await uploadBytes(storageRef, selectedFile);
-           downloadUrl = await getDownloadURL(uploadResult.ref);
-        } else {
-           const uploadTask = uploadBytesResumable(storageRef, selectedFile);
-           downloadUrl = await new Promise<string>((resolve, reject) => {
-             uploadTask.on('state_changed', 
-               (snapshot) => {
-                 const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                 setUploadProgress(Math.round(progress));
-               }, 
-               (error) => reject(error), 
-               async () => {
-                 const url = await getDownloadURL(uploadTask.snapshot.ref);
-                 resolve(url);
-               }
-             );
-           });
-        }
-        updates.fileUrl = downloadUrl;
-        updates.pdfUrl = downloadUrl;
-      }
-
-      await updateDoc(doc(db, 'exams', editingExam.id), updates);
+      await api.updateExam(editingExam.id, updates);
       
       setIsEditing(false);
       setEditingExam(null);
       setQuestions([]);
-      setSelectedFile(null);
+      fetchExams();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      alert("Error updating exam");
     } finally {
       setUploading(false);
     }
@@ -494,10 +334,10 @@ export function ExamManager({ user }: any) {
     
     const fileName = `الامتحان-${exam.title}.doc`;
     const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    document.body.appendChild(link);
+    const link = document.body.appendChild(Object.assign(document.createElement("a"), {
+      href: url,
+      download: fileName
+    }));
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
@@ -558,97 +398,100 @@ export function ExamManager({ user }: any) {
         {activeTab === 'exams' ? (
           <div className="overflow-x-auto no-scrollbar">
             <table className="w-full text-right min-w-[900px]">
-            <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase tracking-widest font-bold">
-              <tr>
-                <th className="px-6 py-4 text-right">الامتحان</th>
-                <th className="px-6 py-4 text-right">النوع</th>
-                <th className="px-6 py-4 text-right">المادة</th>
-                <th className="px-6 py-4 text-right">القسم</th>
-                <th className="px-6 py-4 text-right">التاريخ</th>
-                <th className="px-6 py-4 text-right">خيارات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {examsList.map((exam: any, idx: number) => (
-                <tr key={`${exam.id}-${idx}`} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-6 py-4 font-bold text-slate-900">{exam.title}</td>
-                  <td className="px-6 py-4">
-                    <span className={`px-3 py-1 rounded-full text-[10px] font-bold ${
-                      exam.type === 'quiz' ? 'bg-amber-50 text-amber-600' : 
-                      exam.type === 'ai_generated' ? 'bg-indigo-50 text-indigo-600' :
-                      'bg-blue-50 text-blue-600'
-                    }`}>
-                      {exam.type === 'quiz' ? 'كويز (QCM)' : 
-                       exam.type === 'ai_generated' ? 'ذكاء اصطناعي' :
-                       'امتحان عادي'}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4">
-                    <span className="px-3 py-1 bg-emerald-50 text-emerald-600 rounded-full text-[10px] font-bold">{exam.subject}</span>
-                  </td>
-                  <td className="px-6 py-4">
-                     <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded-lg">
-                        {teacherClasses.find(c => c.id === exam.classId)?.name || 'القسم'}
-                     </span>
-                  </td>
-                  <td className="px-6 py-4 text-xs text-slate-500">{exam.date}</td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
-                       {exam.type === 'ai_generated' && (
-                         <button 
-                           onClick={() => setViewingAIExam(exam)}
-                           className="flex items-center gap-1 px-3 py-1 bg-indigo-50 text-indigo-600 rounded-lg text-xs font-bold hover:bg-indigo-100"
-                         >
-                            <Sparkles size={14} />
-                            <span>عرض المحتوى</span>
-                         </button>
-                       )}
-                       {user.role === 'student' && exam.type === 'quiz' && (
-                         <div className="flex items-center gap-1 px-3 py-1 bg-slate-50 text-slate-400 rounded-lg text-xs font-black border border-slate-100">
-                            <ListTodo size={14} />
-                            <span>للمراجعة فقط</span>
-                         </div>
-                       )}
-                       {user.role !== 'student' && (
-                          <div className="flex items-center gap-1">
-                            <button 
-                              type="button"
-                              onClick={(e) => handleEditExam(e, exam)} 
-                              className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all"
-                              title="تعديل الامتحان"
-                            >
-                              <Edit size={16} />
-                            </button>
-                            <button 
-                              type="button"
-                              disabled={deletingId === exam.id}
-                              onClick={() => setShowConfirmDelete(exam)} 
-                              className={`p-2 rounded-lg transition-all ${
-                                deletingId === exam.id 
-                                  ? 'bg-slate-100 text-slate-300' 
-                                  : 'text-slate-400 hover:text-red-500 hover:bg-red-50'
-                              }`}
-                              title="حذف الامتحان"
-                            >
-                              {deletingId === exam.id ? (
-                                <div className="w-4 h-4 border-2 border-slate-300 border-t-red-500 rounded-full animate-spin" />
-                              ) : (
-                                <Trash2 size={16} />
-                              )}
-                            </button>
-                          </div>
-                       )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {!loading && examsList.length === 0 && (
+              <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase tracking-widest font-bold">
                 <tr>
-                  <td colSpan={5} className="p-20 text-center text-slate-400 font-bold">لا يوجد امتحانات حالياً</td>
+                  <th className="px-6 py-4 text-right">الامتحان</th>
+                  <th className="px-6 py-4 text-right">النوع</th>
+                  <th className="px-6 py-4 text-right">المادة</th>
+                  <th className="px-6 py-4 text-right">القسم</th>
+                  <th className="px-6 py-4 text-right">التاريخ</th>
+                  <th className="px-6 py-4 text-right">خيارات</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {examsList.map((exam: any, idx: number) => (
+                  <tr key={`${exam.id}-${idx}`} className="hover:bg-slate-50 transition-colors">
+                    <td className="px-6 py-4 font-bold text-slate-900">{exam.title}</td>
+                    <td className="px-6 py-4">
+                      <span className={`px-3 py-1 rounded-full text-[10px] font-bold ${
+                        exam.type === 'quiz' ? 'bg-amber-50 text-amber-600' : 
+                        exam.type === 'ai_generated' ? 'bg-indigo-50 text-indigo-600' :
+                        'bg-blue-50 text-blue-600'
+                      }`}>
+                        {exam.type === 'quiz' ? 'كويز (QCM)' : 
+                         exam.type === 'ai_generated' ? 'ذكاء اصطناعي' :
+                         'امتحان عادي'}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4">
+                      <span className="px-3 py-1 bg-emerald-50 text-emerald-600 rounded-full text-[10px] font-bold">{exam.subject}</span>
+                    </td>
+                    <td className="px-6 py-4">
+                       <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded-lg">
+                          {teacherClasses.find(c => c.id === exam.classId)?.name || 'القسم'}
+                       </span>
+                    </td>
+                    <td className="px-6 py-4 text-xs text-slate-500">{exam.date}</td>
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-2">
+                         {exam.type === 'ai_generated' && (
+                           <button 
+                             onClick={() => setViewingAIExam(exam)}
+                             className="flex items-center gap-1 px-3 py-1 bg-indigo-50 text-indigo-600 rounded-lg text-xs font-bold hover:bg-indigo-100"
+                           >
+                              <Sparkles size={14} />
+                              <span>عرض المحتوى</span>
+                           </button>
+                         )}
+                         {user.role === 'student' && exam.type === 'quiz' && (
+                           <button 
+                             onClick={() => startQuiz(exam)}
+                             className="flex items-center gap-1 px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 shadow-lg shadow-emerald-500/20 transition-all"
+                           >
+                              <ListTodo size={14} />
+                              <span>ابدأ الكويز</span>
+                           </button>
+                         )}
+                         {user.role !== 'student' && (
+                            <div className="flex items-center gap-1">
+                              <button 
+                                type="button"
+                                onClick={(e) => handleEditExam(e, exam)} 
+                                className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all"
+                                title="تعديل الامتحان"
+                              >
+                                <Edit size={16} />
+                              </button>
+                              <button 
+                                type="button"
+                                disabled={deletingId === exam.id}
+                                onClick={() => setShowConfirmDelete(exam)} 
+                                className={`p-2 rounded-lg transition-all ${
+                                  deletingId === exam.id 
+                                    ? 'bg-slate-100 text-slate-300' 
+                                    : 'text-slate-400 hover:text-red-500 hover:bg-red-50'
+                                }`}
+                                title="حذف الامتحان"
+                              >
+                                {deletingId === exam.id ? (
+                                  <div className="w-4 h-4 border-2 border-slate-300 border-t-red-500 rounded-full animate-spin" />
+                                ) : (
+                                  <Trash2 size={16} />
+                                )}
+                              </button>
+                            </div>
+                         )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {!loading && examsList.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-20 text-center text-slate-400 font-bold">لا يوجد امتحانات حالياً</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="overflow-x-auto no-scrollbar">
@@ -715,43 +558,13 @@ export function ExamManager({ user }: any) {
               {examType === 'file' && (
                 <div className="space-y-6">
                   <div className="flex flex-col gap-2">
-                    <label className="text-xs font-bold text-slate-500 px-2">رابط الامتحان من Google Drive (أسرع)</label>
+                    <label className="text-xs font-bold text-slate-500 px-2">رابط الامتحان (PDF أو صورة)</label>
                     <input 
                       name="pdfUrl" 
                       defaultValue={editingExam?.pdfUrl}
-                      placeholder="https://drive.google.com/file/d/..." 
+                      placeholder="أدخل رابط الملف المرفوع..." 
                       className="w-full px-5 py-4 rounded-2xl bg-emerald-50/30 border-2 border-emerald-100 outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-medium" 
                     />
-                    <p className="text-[9px] text-slate-400 px-2 leading-relaxed">
-                      * تأكد من جعل الرابط <strong>"متاحاً للجميع"</strong> (Public) في إعدادات Google Drive ليتمكن الطلاب من فتحه.
-                    </p>
-                  </div>
-
-                  <div className="relative flex items-center gap-4 py-2">
-                    <div className="flex-1 h-px bg-slate-100"></div>
-                    <span className="text-[10px] font-bold text-slate-300 uppercase">أو ارفع ملفاً جديداً (اختياري)</span>
-                    <div className="flex-1 h-px bg-slate-100"></div>
-                  </div>
-
-                  <div className="flex flex-col gap-2">
-                    <div className="relative">
-                       <input 
-                         type="file" 
-                         onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
-                         accept=".pdf,image/*"
-                         className="hidden" 
-                         id="exam-file"
-                       />
-                       <label 
-                         htmlFor="exam-file"
-                         className="flex items-center justify-between w-full px-5 py-4 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-200 cursor-pointer hover:border-emerald-400 transition-colors"
-                       >
-                          <span className="text-sm text-slate-400">
-                            {selectedFile ? selectedFile.name : (isEditing ? 'تغيير الملف المرفق...' : 'اختر ملفاً...')}
-                          </span>
-                          <Upload size={18} className="text-slate-400" />
-                       </label>
-                    </div>
                   </div>
                 </div>
               )}
@@ -765,12 +578,12 @@ export function ExamManager({ user }: any) {
                   {questions.map((q, idx) => (
                     <div key={`${q.id}-${idx}`} className="p-4 bg-slate-50 rounded-2xl space-y-3 relative group">
                        <button type="button" onClick={() => setQuestions(questions.filter((_, i) => i !== idx))} className="absolute top-2 left-2 text-slate-300 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100"><Trash2 size={14}/></button>
-                       <input required placeholder={`السؤال ${idx + 1}`} value={q.text} onChange={(e) => updateQuestion(idx, 'text', e.target.value)} className="w-full bg-white px-4 py-2 rounded-lg border-none text-sm outline-none" />
+                       <input required placeholder={`السؤال ${idx + 1}`} value={q.text || ''} onChange={(e) => updateQuestion(idx, 'text', e.target.value)} className="w-full bg-white px-4 py-2 rounded-lg border-none text-sm outline-none" />
                        <div className="grid grid-cols-2 gap-2">
                           {q.options.map((opt, oIdx) => (
                             <div key={oIdx} className="flex items-center gap-2 bg-white px-3 py-1 rounded-lg">
                                <input type="radio" checked={q.correctAnswer === oIdx} onChange={() => updateQuestion(idx, 'correctAnswer', oIdx)} />
-                               <input required value={opt} onChange={(e) => updateOption(idx, oIdx, e.target.value)} placeholder={`خيار ${oIdx + 1}`} className="flex-1 bg-transparent border-none text-xs outline-none" />
+                               <input required value={opt || ''} onChange={(e) => updateOption(idx, oIdx, e.target.value)} placeholder={`خيار ${oIdx + 1}`} className="flex-1 bg-transparent border-none text-xs outline-none" />
                             </div>
                           ))}
                        </div>
@@ -782,30 +595,11 @@ export function ExamManager({ user }: any) {
                 </div>
               )}
 
-              <div className="flex flex-col gap-4 pt-4">
-                {uploading && (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-[10px] font-bold text-emerald-600 px-1">
-                      <span>{uploadStatus}</span>
-                      <span>{uploadProgress > 0 ? `${uploadProgress}%` : ''}</span>
-                    </div>
-                    <div className="h-1.5 w-full bg-emerald-50 rounded-full overflow-hidden">
-                       <motion.div 
-                         className="h-full bg-emerald-600"
-                         initial={{ width: 0 }}
-                         animate={{ width: uploadProgress > 0 ? `${uploadProgress}%` : '20%' }}
-                         transition={uploadProgress === 0 ? { duration: 1, repeat: Infinity, ease: 'linear' } : {}}
-                       />
-                    </div>
-                  </div>
-                )}
-                
-                <div className="flex gap-4">
-                  <button type="button" disabled={uploading} onClick={() => { setIsAdding(false); setIsEditing(false); setEditingExam(null); }} className="flex-1 py-4 font-bold text-slate-400">إلغاء</button>
-                  <button type="submit" disabled={uploading || (examType === 'quiz' && questions.length === 0)} className="flex-1 py-4 bg-emerald-600 text-white rounded-2xl font-bold shadow-lg shadow-emerald-500/20 disabled:opacity-50">
-                    {uploading ? (isEditing ? 'جاري التحديث...' : 'جاري الحفظ...') : (isEditing ? 'تحديث الامتحان' : 'نشر الامتحان')}
-                  </button>
-                </div>
+              <div className="flex gap-4 pt-4">
+                <button type="button" disabled={uploading} onClick={() => { setIsAdding(false); setIsEditing(false); setEditingExam(null); }} className="flex-1 py-4 font-bold text-slate-400">إلغاء</button>
+                <button type="submit" disabled={uploading || (examType === 'quiz' && questions.length === 0)} className="flex-1 py-4 bg-emerald-600 text-white rounded-2xl font-bold shadow-lg shadow-emerald-500/20 disabled:opacity-50">
+                  {uploading ? 'جاري الحفظ...' : (isEditing ? 'تحديث الامتحان' : 'نشر الامتحان')}
+                </button>
               </div>
             </form>
           </motion.div>
@@ -878,10 +672,10 @@ export function ExamManager({ user }: any) {
                              className="px-12 py-4 bg-emerald-600 text-white rounded-2xl font-bold hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-500/20 disabled:opacity-50 flex items-center justify-center gap-2"
                           >
                              {submittingQuiz ? (
-                               <>
-                                 <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                                 <span>جاري الإرسال...</span>
-                               </>
+                                <>
+                                  <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                                  <span>جاري الإرسال...</span>
+                                </>
                              ) : 'إنهاء وإرسال'}
                           </button>
                         ) : (
@@ -933,7 +727,7 @@ export function ExamManager({ user }: any) {
            </motion.div>
         </div>
       )}
-      {/* AI Exam Generator Modal */}
+
       {showAIGenerator && (
         <AIExamGenerator 
           user={user} 
@@ -942,7 +736,6 @@ export function ExamManager({ user }: any) {
         />
       )}
 
-      {/* AI Exam Viewer */}
       {viewingAIExam && (
         <div className="fixed inset-0 z-[110] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-6">
            <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white rounded-[40px] w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
@@ -968,45 +761,35 @@ export function ExamManager({ user }: any) {
                  </div>
                  <button onClick={() => setViewingAIExam(null)} className="p-2 text-slate-400 hover:text-slate-600 font-bold">إغلاق</button>
               </div>
-              <div className="flex-1 overflow-y-auto p-12 bg-slate-50">
-                 <div className="bg-white min-h-full rounded-2xl p-12 shadow-sm border border-slate-100 markdown-body">
-                    <div dangerouslySetInnerHTML={{ __html: viewingAIExam.content }} />
-                 </div>
+              <div className="flex-1 overflow-y-auto p-10 bg-slate-50/50">
+                 <div 
+                   className="bg-white p-12 rounded-[32px] border border-slate-100 card-shadow prose prose-slate max-w-none prose-img:rounded-3xl prose-headings:font-display prose-headings:font-bold prose-p:leading-relaxed"
+                   dangerouslySetInnerHTML={{ __html: viewingAIExam.content }} 
+                   dir={['اللغة العربية', 'التربية الإسلامية', 'الاجتماعيات'].includes(viewingAIExam.subject) ? 'rtl' : 'ltr'}
+                 />
               </div>
            </motion.div>
         </div>
       )}
 
-      {/* Confirmation Modal */}
       {showConfirmDelete && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center p-6 bg-slate-900/60 backdrop-blur-sm">
-          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white rounded-[32px] w-full max-w-sm p-8 card-shadow shadow-2xl text-center">
-             <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6">
-                <Trash2 size={32} />
-             </div>
-             <h3 className="text-xl font-bold text-slate-900 mb-2 font-display">تأكيد حذف الامتحان</h3>
-             <p className="text-sm text-slate-500 mb-8 leading-relaxed">
-                هل أنت متأكد من حذف امتحان <strong>"{showConfirmDelete.title}"</strong>؟ سيتم إزالته نهائياً لجميع الطلاب.
-             </p>
-             <div className="flex gap-4">
-                <button 
-                  onClick={() => setShowConfirmDelete(null)}
-                  disabled={deletingId !== null}
-                  className="flex-1 py-3 font-bold text-slate-400 bg-slate-50 rounded-xl transition-all"
-                >
-                  تراجع
-                </button>
-                <button 
-                  onClick={() => handleDeleteExam(showConfirmDelete)}
-                  disabled={deletingId !== null}
-                  className="flex-1 py-3 font-bold text-white bg-red-500 rounded-xl shadow-lg shadow-red-500/20 flex items-center justify-center gap-2 transition-all hover:bg-red-600"
-                >
-                  {deletingId ? (
-                    <div className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                  ) : "نعم، احذف"}
-                </button>
-             </div>
-          </motion.div>
+        <div className="fixed inset-0 z-[120] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-6">
+           <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="bg-white rounded-[32px] w-full max-w-sm p-8 text-center shadow-2xl">
+              <div className="w-16 h-16 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto mb-6">
+                 <Trash2 size={32} />
+              </div>
+              <h3 className="text-xl font-bold text-slate-900 mb-2">تأكيد الحذف</h3>
+              <p className="text-slate-500 mb-8 font-medium">هل أنت متأكد من حذف هذا الامتحان؟ لا يمكن التراجع عن هذا العمل.</p>
+              <div className="flex gap-4">
+                 <button onClick={() => setShowConfirmDelete(null)} className="flex-1 py-4 font-bold text-slate-400">إلغاء</button>
+                 <button 
+                   onClick={() => handleDeleteExam(showConfirmDelete)}
+                   className="flex-1 py-4 bg-red-600 text-white rounded-2xl font-bold shadow-lg shadow-red-500/20"
+                 >
+                   حذف الآن
+                 </button>
+              </div>
+           </motion.div>
         </div>
       )}
     </div>

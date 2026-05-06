@@ -3,8 +3,7 @@ import {
   User, Mail, Hash, BookOpen, GraduationCap, 
   School, Calendar, Shield, MessageSquare, FileText
 } from 'lucide-react';
-import { db } from '../lib/firebase';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { api } from '../services/api';
 
 export function StudentProfile({ user, globalSettings }: { user: any, globalSettings: any }) {
   const [stats, setStats] = useState({
@@ -15,19 +14,19 @@ export function StudentProfile({ user, globalSettings }: { user: any, globalSett
 
   useEffect(() => {
     const fetchStats = async () => {
-      if (!user.classId || !user.adminId) return;
+      if (!user.classId) return;
       
       try {
-        const [lessonsSnap, examsSnap, messagesSnap] = await Promise.all([
-          getDocs(query(collection(db, 'lessons'), where('classId', '==', user.classId))),
-          getDocs(query(collection(db, 'exams'), where('classId', '==', user.classId))),
-          getDocs(query(collection(db, 'messages'), where('receiverId', '==', user.id)))
+        const [lessons, exams, messages] = await Promise.all([
+          api.getLessons(),
+          api.getExams(),
+          api.getMessages(user.id)
         ]);
 
         setStats({
-          lessons: lessonsSnap.size,
-          exams: examsSnap.size,
-          messages: messagesSnap.size
+          lessons: lessons.filter((l: any) => l.classId === user.classId || l.level === user.level).length,
+          exams: exams.filter((e: any) => e.classId === user.classId || e.level === user.level).length,
+          messages: messages.length
         });
       } catch (error) {
         console.error("Error fetching profile stats:", error);
@@ -35,7 +34,7 @@ export function StudentProfile({ user, globalSettings }: { user: any, globalSett
     };
 
     fetchStats();
-  }, [user.classId, user.adminId, user.id]);
+  }, [user.classId, user.id]);
 
   return (
     <div className="space-y-6 lg:space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 text-right" dir="rtl">

@@ -25,6 +25,7 @@ import { LessonSummaries } from './components/LessonSummaries';
 import { AttendanceManager } from './components/AttendanceManager';
 import { StudentProfile } from './components/StudentProfile';
 import { StudentAttendance } from './components/StudentAttendance';
+import { api } from './services/api';
 import { User as UserType } from './types';
 
 // Types for navigation
@@ -45,144 +46,33 @@ type Page =
   | 'profile'
   | 'student-attendance';
 
-import { 
-  signInWithPopup, 
-  GoogleAuthProvider,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  onAuthStateChanged
-} from 'firebase/auth';
-import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
-import firebaseConfig from '../firebase-applet-config.json';
-import { doc, getDoc, setDoc, updateDoc, collection, query, where, getDocs, onSnapshot } from 'firebase/firestore';
-
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserType | null>(() => {
     const saved = localStorage.getItem('currentUser');
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    try {
+      const user = JSON.parse(saved);
+      if (user && typeof user.assignedClasses === 'string') {
+        user.assignedClasses = JSON.parse(user.assignedClasses || '[]');
+      }
+      return user;
+    } catch (e) {
+      console.error("Error parsing saved user:", e);
+      return null;
+    }
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [globalSettings, setGlobalSettings] = useState<any>(null);
 
+  // Mark user as active (SQL backend)
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      console.log("Auth state changed:", user ? `UID: ${user.uid}` : "Logged out");
-      if (user) {
-        try {
-          // 1. First, always try searching by authUid field (most reliable for linked users)
-          const q = query(collection(db, 'users'), where('authUid', '==', user.uid));
-          const snap = await getDocs(q);
-          
-          let data: any = null;
-          if (!snap.empty) {
-            data = snap.docs[0].data();
-            data.id = snap.docs[0].id;
-          } else {
-            // 2. Fallback to direct ID check (primary for admins or first-time setups)
-            try {
-              const userDoc = await getDoc(doc(db, 'users', user.uid));
-              if (userDoc.exists()) {
-                data = userDoc.data();
-                data.id = userDoc.id;
-              }
-            } catch (e) {
-              console.log("Direct UID fetch skipped (likely permissions or not an admin ID)");
-            }
-          }
-
-          if (data) {
-            const updatedUser = { ...data, id: data.id || user.uid } as UserType;
-            setCurrentUser(updatedUser);
-            localStorage.setItem('currentUser', JSON.stringify(updatedUser));
-
-            // Mirror role to lookup document for security rules
-            // This ensures isRole() works in firestore.rules
-            const mirrorData: any = {
-              isProfileLookup: true,
-              linkedId: updatedUser.id,
-              lastUpdate: new Date().toISOString()
-            };
-            if (updatedUser.role) mirrorData.role = updatedUser.role;
-
-            setDoc(doc(db, 'users', user.uid), mirrorData, { merge: true }).catch(() => {});
-          } else {
-            // Check if this is a pseudo-user (emails like student-xxx or teacher-xxx)
-            const isPseudo = user.email?.endsWith('@pseudo.com');
-            
-            if (isPseudo) {
-              console.log("Pseudo-user detected, waiting for manual linking in handleLogin...");
-              // We don't auto-register pseudo-users as admin
-            } else {
-              console.log("No user document found for UID, automatically registering as admin...");
-              const newUser = {
-                name: user.displayName || 'مدير جديد',
-                email: user.email || '',
-                role: 'admin',
-                adminId: user.uid,
-                createdAt: new Date().toISOString(),
-                avatar: user.photoURL || ''
-              };
-              await setDoc(doc(db, 'users', user.uid), newUser);
-              const currentUserObj = { id: user.uid, ...newUser } as UserType;
-              setCurrentUser(currentUserObj);
-              localStorage.setItem('currentUser', JSON.stringify(currentUserObj));
-            }
-          }
-        } catch (e) {
-          console.error("Session restoration failed:", e);
-        }
-      } else {
-        // Logged out in Firebase
-        setCurrentUser(null);
-        setGlobalSettings(null);
-        localStorage.removeItem('currentUser');
-      }
-      setLoading(false);
-    });
-
-    const settingsId = currentUser?.adminId || currentUser?.id;
-    let unsubSettings = () => {};
-    if (settingsId) {
-      unsubSettings = onSnapshot(doc(db, 'settings', settingsId), (snap) => {
-        if (snap.exists()) setGlobalSettings(snap.data());
-      });
-    }
-
-    return () => {
-      unsubscribe();
-      unsubSettings();
-    };
-  }, [currentUser?.id, currentUser?.adminId]);
-
-  // Heartbeat to mark user as active
-  useEffect(() => {
-    if (!currentUser || !auth.currentUser) return;
+    if (!currentUser) return;
     
-    const updateActive = () => {
-      const uid = auth.currentUser?.uid;
-      if (uid) {
-        // Try updating the mirror/auth document first as it's the most reliable for security rules
-        setDoc(doc(db, 'users', uid), { 
-          lastActive: new Date().toISOString(),
-          lastRole: currentUser.role
-        }, { merge: true })
-          .catch(e => console.log("Presence update mirror failed (ignore if expected):", e));
-        
-        // Also try updating the profile document if it's different and we are linked
-        if (currentUser.id && currentUser.id !== uid) {
-          updateDoc(doc(db, 'users', currentUser.id), { 
-            lastActive: new Date().toISOString() 
-          }).catch(() => {}); // This might fail if rules aren't synced yet, ignore
-        }
-      }
-    };
-    
-    updateActive();
-    const interval = setInterval(updateActive, 120000); // Every 2 minutes
-    return () => clearInterval(interval);
+    // In SQL mode, we could update lastActive via API
+    // api.updateActive(currentUser.id);
   }, [currentUser]);
 
   const [selectedLoginRole, setSelectedLoginRole] = useState<'teacher' | 'student' | 'admin' | null>(null);
@@ -190,176 +80,29 @@ export default function App() {
   const handleLogin = async (role: 'teacher' | 'student' | 'admin', credentials: { username?: string, email?: string, password?: string }) => {
     setLoading(true);
     try {
-      let userFound: UserType | null = null;
-      
-      if (role === 'admin') {
-        const provider = new GoogleAuthProvider();
-        const result = await signInWithPopup(auth, provider);
-        const fbUser = result.user;
-        
-        const email = fbUser.email;
-        if (!email) throw new Error("لم يتم العثور على بريد إلكتروني في حساب Google");
-        
-        // Search for user in Firestore by email
-        const usersRef = collection(db, 'users');
-        const q = query(usersRef, where('email', '==', email));
-        const snap = await getDocs(q);
-        
-        if (snap.empty) {
-           const newUser = {
-             name: fbUser.displayName || 'مدير جديد',
-             email: fbUser.email,
-             role: 'admin',
-             adminId: fbUser.uid,
-             createdAt: new Date().toISOString(),
-             avatar: fbUser.photoURL || ''
-           };
-           await setDoc(doc(db, 'users', fbUser.uid), newUser);
-           userFound = { id: fbUser.uid, ...newUser } as UserType;
-        } else {
-           const userData = snap.docs[0].data();
-           // Allow system admin even if role in DB is different (to prevent lockout)
-           const isSystemEmail = fbUser.email && ['rrachidv4@gmail.com', 'moulayidrisselazhar@gmail.com'].includes(fbUser.email);
-           if (userData.role !== 'admin' && !isSystemEmail) {
-             await auth.signOut();
-             throw new Error("عذراً، هذا الحساب ليس له صلاحيات مدير.");
-           }
-           userFound = { id: fbUser.uid, ...userData, role: isSystemEmail ? 'admin' : userData.role } as UserType;
-        }
-      } else {
-        const usersRef = collection(db, 'users');
-        let email = '';
-        let password = '';
-        let tempUserFound: any = null;
-
-        if (role === 'teacher') {
-          const loginId = credentials.username?.trim().toLowerCase() || '';
-          const providedPassword = credentials.password?.trim() || '';
-          
-          // Try fetching by username or email
-          let q = query(usersRef, where('username', '==', loginId), where('role', '==', 'teacher'));
-          let snap = await getDocs(q);
-          
-          if (snap.empty) {
-            q = query(usersRef, where('email', '==', loginId), where('role', '==', 'teacher'));
-            snap = await getDocs(q);
-          }
-
-          if (snap.empty) {
-            throw new Error("اسم المستخدم أو البريد الإلكتروني غير موجود");
-          }
-
-          tempUserFound = { id: snap.docs[0].id, ...snap.docs[0].data() };
-          const correctPassword = tempUserFound.initialPassword || tempUserFound.username;
-          
-          if (providedPassword !== correctPassword) {
-            throw new Error("كلمة المرور غير صحيحة");
-          }
-
-          email = `teacher-${tempUserFound.id.toLowerCase()}@pseudo.com`;
-        } else {
-          const massarId = (credentials.username?.trim() || '').toUpperCase();
-          const providedPassword = credentials.password?.trim() || '';
-          
-          let q = query(usersRef, where('massarId', '==', massarId), where('role', '==', 'student'));
-          let snap = await getDocs(q);
-          
-          if (snap.empty) {
-            // Also try lowercase just in case
-            q = query(usersRef, where('massarId', '==', massarId.toLowerCase()), where('role', '==', 'student'));
-            snap = await getDocs(q);
-          }
-
-          if (snap.empty) {
-            throw new Error("رقم مسار غير موجود");
-          }
-
-          tempUserFound = { id: snap.docs[0].id, ...snap.docs[0].data() };
-          const correctPassword = tempUserFound.tempPassword;
-
-          if (providedPassword !== correctPassword) {
-            throw new Error("كلمة المرور غير صحيحة");
-          }
-
-          email = `student-${tempUserFound.id.toLowerCase()}@pseudo.com`;
-        }
-
-        // Now authenticate with Firebase Auth using a STABLE internal password
-        const INTERNAL_STABLE_PWD = "permanent-auth-password-123";
-        let fbUser;
-        try {
-          const res = await signInWithEmailAndPassword(auth, email, INTERNAL_STABLE_PWD);
-          fbUser = res.user;
-        } catch (signInErr: any) {
-          if (signInErr.code === 'auth/user-not-found' || signInErr.code === 'auth/invalid-credential' || signInErr.code === 'auth/invalid-email') {
-            try {
-              const res = await createUserWithEmailAndPassword(auth, email, INTERNAL_STABLE_PWD);
-              fbUser = res.user;
-            } catch (createErr: any) {
-              const consoleUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
-              if (createErr.code === 'auth/email-already-in-use') {
-                 const res = await signInWithEmailAndPassword(auth, email, INTERNAL_STABLE_PWD);
-                 fbUser = res.user;
-              } else if (createErr.code === 'auth/operation-not-allowed' || createErr.code === 'auth/admin-restricted-operation') {
-                throw new Error(`خطأ: خدمة تسجيل الدخول غير مفعلة.\n1. افتح الرابط: ${consoleUrl}\n2. قم بتفعيل "Email/Password" و "Anonymous" في قائمة Sign-in method.`);
-              } else {
-                throw createErr;
-              }
-            }
-          } else {
-             throw signInErr;
-          }
-        }
-
-          if (fbUser) {
-            try {
-              // 1. Update the original profile user document with the authUid to link them
-              await updateDoc(doc(db, 'users', tempUserFound.id), {
-                authUid: fbUser.uid,
-                linkedAt: new Date().toISOString()
-              });
-
-              // 2. Create/Update the mirror document (Auth UID -> Profile ID) 
-              // for immediate security rules authorization
-              await setDoc(doc(db, 'users', fbUser.uid), {
-                role: tempUserFound.role,
-                linkedId: tempUserFound.id,
-                isProfileLookup: true,
-                lastUpdate: new Date().toISOString()
-              }, { merge: true });
-
-            } catch (e) {
-              handleFirestoreError(e, OperationType.WRITE, `users/${tempUserFound.id}`);
-              throw e;
-            }
-            userFound = { ...tempUserFound, authUid: fbUser.uid };
-          }
-      }
-
-      if (userFound) {
-        setCurrentUser(userFound);
-        localStorage.setItem('currentUser', JSON.stringify(userFound));
+      const res = await api.login({ ...credentials, role });
+      if (res.success) {
+        const user = res.user;
+        setCurrentUser(user);
+        localStorage.setItem('currentUser', JSON.stringify(user));
         setCurrentPage('dashboard');
         setSelectedLoginRole(null);
+      } else {
+        throw new Error(res.message || "فشل تسجيل الدخول");
       }
     } catch (e: any) {
       console.error("Login failed:", e);
-      alert(e.message || "خطأ في تسجيل الدخول. تأكد من البيانات وإعدادات النظام.");
+      alert(e.message || "خطأ في تسجيل الدخول. تأكد من البيانات.");
     } finally {
       setLoading(false);
     }
   };
 
   const handleLogout = async () => {
-    try {
-      await auth.signOut();
-      setCurrentUser(null);
-      setGlobalSettings(null);
-      localStorage.removeItem('currentUser');
-      setCurrentPage('dashboard');
-    } catch (e) {
-      console.error("Logout failed:", e);
-    }
+    setCurrentUser(null);
+    setGlobalSettings(null);
+    localStorage.removeItem('currentUser');
+    setCurrentPage('dashboard');
   };
 
   if (!currentUser) {
@@ -404,68 +147,51 @@ export default function App() {
                 <h2 className="text-2xl font-black text-slate-900 mb-2">تسجيل دخول {selectedLoginRole === 'admin' ? 'المدير' : selectedLoginRole === 'teacher' ? 'الأستاذ' : 'التلميذ'}</h2>
                 <p className="text-sm text-slate-400 mb-8 font-medium">
                   {selectedLoginRole === 'admin' 
-                    ? "يرجى الدخول باستخدام حساب Google المعتمد للمدير"
+                    ? "يرجى إدخال البريد الإلكتروني وكلمة المرور للمدير"
                     : selectedLoginRole === 'teacher'
                     ? "يرجى إدخال اسم المستخدم وكلمة المرور المسلمة لك" 
                     : "يرجى إدخال البيانات المعتمدة للوصول لفضاء عملك"}
                 </p>
                 
-                {selectedLoginRole === 'admin' ? (
+                <form className="space-y-6" onSubmit={(e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  handleLogin(selectedLoginRole, {
+                    email: f.get('email') as string,
+                    username: f.get('username') as string,
+                    password: f.get('password') as string
+                  });
+                }}>
+                  {selectedLoginRole === 'student' ? (
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold text-slate-500 mr-2">رقم مسار (اسم المستخدم)</label>
+                      <input required name="username" placeholder="R1234567..." className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
+                    </div>
+                  ) : selectedLoginRole === 'admin' ? (
+                    <div className="space-y-2">
+                      <label className="text-xs font-bold text-slate-500 mr-2">البريد الإلكتروني</label>
+                      <input required type="email" name="email" placeholder="admin@school.com" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium text-right" dir="ltr" />
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                       <label className="text-xs font-bold text-slate-500 mr-2">اسم المستخدم</label>
+                       <input required name="username" placeholder="اسم المستخدم" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
+                    </div>
+                  )}
+                  
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-500 mr-2">كلمة المرور</label>
+                    <input required type="password" name="password" placeholder="••••••••" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
+                  </div>
+
                   <button 
                     disabled={loading}
-                    onClick={() => handleLogin('admin', {})}
-                    className="w-full py-5 bg-white border-2 border-slate-100 rounded-2xl flex items-center justify-center gap-4 hover:bg-slate-50 transition-all font-bold text-slate-700 shadow-sm"
+                    type="submit" 
+                    className="w-full py-5 bg-blue-700 text-white rounded-2xl font-bold font-display shadow-2xl shadow-blue-700/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
                   >
-                    {loading ? (
-                       <div className="w-6 h-6 border-2 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <svg className="w-6 h-6" viewBox="0 0 48 48">
-                          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-                          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-                          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24s.92 7.54 2.56 10.78l7.97-6.19z" />
-                          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-                        </svg>
-                        الدخول عبر Google
-                      </>
-                    )}
+                    {loading ? 'جاري التحقق...' : 'دخول للمنصة'}
                   </button>
-                ) : (
-                  <form className="space-y-6" onSubmit={(e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    handleLogin(selectedLoginRole, {
-                      email: f.get('email') as string,
-                      username: f.get('username') as string,
-                      password: f.get('password') as string
-                    });
-                  }}>
-                    {selectedLoginRole === 'student' ? (
-                      <div className="space-y-2">
-                        <label className="text-xs font-bold text-slate-500 mr-2">رقم مسار (اسم المستخدم)</label>
-                        <input required name="username" placeholder="R1234567..." className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                         <label className="text-xs font-bold text-slate-500 mr-2">اسم المستخدم</label>
-                         <input required name="username" placeholder="اسم المستخدم" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
-                      </div>
-                    )}
-                    
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-slate-500 mr-2">كلمة المرور</label>
-                      <input required type="password" name="password" placeholder="••••••••" className="w-full px-5 py-4 rounded-2xl bg-slate-50 border-none outline-none focus:ring-2 focus:ring-blue-600 font-medium" />
-                    </div>
-
-                    <button 
-                      disabled={loading}
-                      type="submit" 
-                      className="w-full py-5 bg-blue-700 text-white rounded-2xl font-bold font-display shadow-2xl shadow-blue-700/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
-                    >
-                      {loading ? 'جاري التحقق...' : 'دخول للمنصة'}
-                    </button>
-                  </form>
-                )}
+                </form>
               </motion.div>
             )}
           </AnimatePresence>
@@ -545,17 +271,20 @@ export default function App() {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
             >
-              {currentPage === 'dashboard' && (
-                currentUser.role === 'admin' 
-                  ? <AdminDashboard initialTab="dashboard" /> 
-                  : currentUser.role === 'teacher'
-                    ? <TeacherDashboard user={currentUser} setCurrentPage={setCurrentPage} /> 
-                    : <StudentDashboard user={currentUser} setCurrentPage={setCurrentPage} globalSettings={globalSettings} />
+              {currentUser.role?.toLowerCase() === 'admin' && ['dashboard', 'teachers', 'students', 'classes', 'admin-attendance', 'admin-stats', 'residency'].includes(currentPage) && (
+                <AdminDashboard initialTab={
+                  currentPage === 'admin-attendance' ? 'attendance' : 
+                  currentPage === 'admin-stats' ? 'admin-stats' : 
+                  currentPage as any
+                } />
               )}
-              {(currentPage === 'teachers' || currentPage === 'classes' || (currentPage === 'students' && currentUser.role === 'admin')) && (
-                <AdminDashboard initialTab={currentPage === 'teachers' ? 'teachers' : currentPage === 'students' ? 'students' : 'classes'} />
+              {currentPage === 'dashboard' && currentUser.role?.toLowerCase() === 'teacher' && (
+                <TeacherDashboard user={currentUser} setCurrentPage={setCurrentPage} />
               )}
-              {currentPage === 'students' && currentUser.role === 'teacher' && (
+              {currentPage === 'dashboard' && currentUser.role?.toLowerCase() === 'student' && (
+                <StudentDashboard user={currentUser} setCurrentPage={setCurrentPage} globalSettings={globalSettings} />
+              )}
+              {currentPage === 'students' && currentUser.role?.toLowerCase() === 'teacher' && (
                 <TeacherStudentManager user={currentUser} />
               )}
               {currentPage === 'lessons' && (
@@ -579,16 +308,13 @@ export default function App() {
               {currentPage === 'lesson-summaries' && (
                 <LessonSummaries />
               )}
-              {currentPage === 'attendance' && (
+              {currentPage === 'attendance' && currentUser.role?.toLowerCase() === 'teacher' && (
                 <AttendanceManager user={currentUser} />
-              )}
-              {currentPage === 'admin-attendance' && (
-                <AdminDashboard initialTab="attendance" />
               )}
               {currentPage === 'profile' && (
                 <StudentProfile user={currentUser} globalSettings={globalSettings} />
               )}
-              {currentPage === 'student-attendance' && currentUser.role === 'student' && (
+              {currentPage === 'student-attendance' && currentUser.role?.toLowerCase() === 'student' && (
                 <StudentAttendance user={currentUser} />
               )}
             </motion.div>

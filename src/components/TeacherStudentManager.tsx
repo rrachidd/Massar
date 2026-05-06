@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Filter, GraduationCap, MessageSquare, Printer } from 'lucide-react';
-import { db } from '../lib/firebase';
-import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
+import { api } from '../services/api';
 import { printStudentList } from '../lib/printUtils';
 
 export function TeacherStudentManager({ user }: { user: any }) {
@@ -18,35 +17,30 @@ export function TeacherStudentManager({ user }: { user: any }) {
   const fetchMyStudents = async () => {
     setLoading(true);
     try {
-      // 1. Re-fetch teacher to get updated assignedClasses using stable doc ID
-      const userDoc = await getDoc(doc(db, 'users', user.id));
+      // 1. Fetch teacher to get updated assignedClasses
+      const teachers = await api.getUsers('teacher');
+      const myTeacher = teachers.find((t: any) => t.id === user.id);
       let currentAssignedClasses: string[] = [];
-      if (userDoc.exists()) {
-        const userData = userDoc.data();
-        currentAssignedClasses = userData.assignedClasses || [];
+      if (myTeacher) {
+        const rawAssigned = myTeacher.assignedClasses || [];
+        currentAssignedClasses = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
       }
 
       // 2. Fetch classes details
       let myClasses: any[] = [];
       const adminId = user.adminId;
       if (currentAssignedClasses.length > 0 && adminId) {
-        const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', adminId)));
-        myClasses = snapClasses.docs
-          .map(d => ({ id: d.id, ...d.data() }))
-          .filter(c => currentAssignedClasses.includes(c.id));
+        const allClasses = await api.getClasses(adminId);
+        myClasses = allClasses.filter((c: any) => currentAssignedClasses.includes(c.id));
         setClasses(myClasses);
       }
 
       if (myClasses.length > 0) {
-        // 3. Fetch students belonging to these classes
+        // 3. Fetch students
+        const allStudents = await api.getUsers('student');
         const classIds = myClasses.map(c => c.id);
-        const qStudents = query(
-          collection(db, 'users'), 
-          where('role', '==', 'student'), 
-          where('classId', 'in', classIds.slice(0, 10)) // Firestore limit
-        );
-        const snapStudents = await getDocs(qStudents);
-        setStudents(snapStudents.docs.map(d => ({ id: d.id, ...d.data() })));
+        const filtered = allStudents.filter((s: any) => classIds.includes(s.classId));
+        setStudents(filtered);
       } else {
         setStudents([]);
         setClasses([]);

@@ -4,11 +4,7 @@ import {
   AlertCircle, ChevronLeft, Save, Search, Filter, Loader2 
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
-import { 
-  collection, query, where, getDocs, addDoc, 
-  serverTimestamp, doc, getDoc, orderBy, limit 
-} from 'firebase/firestore';
+import { api } from '../services/api';
 
 interface AttendanceRecord {
   studentId: string;
@@ -36,17 +32,12 @@ export function AttendanceManager({ user }: { user: any }) {
 
   const fetchHistory = async () => {
     try {
-      const tId = auth.currentUser?.uid || user.id;
+      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+      const tId = currentUser.id;
       if (!tId) return;
       
-      const q = query(
-        collection(db, 'attendance'), 
-        where('teacherId', '==', tId),
-        orderBy('submittedAt', 'desc'),
-        limit(20)
-      );
-      const snap = await getDocs(q);
-      setHistory(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const snap = await api.getAttendance(); // Ideally filtered by teacherId in backend
+      setHistory(snap.filter((a: any) => a.teacherId === tId).slice(0, 20));
     } catch (e) {
       console.error("Error fetching attendance history:", e);
     }
@@ -54,28 +45,19 @@ export function AttendanceManager({ user }: { user: any }) {
 
   const fetchClasses = async () => {
     try {
-      // First, get the teacher's profile to see their assigned classes
-      const qUser = query(collection(db, 'users'), where('email', '==', user.email));
-      const userSnap = await getDocs(qUser);
+      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+      const teacherData = await api.getUsers('teacher');
+      const myTeacher = teacherData.find((t: any) => t.id === currentUser.id);
+
       let assignedClassIds: string[] = [];
-      
-      if (!userSnap.empty) {
-        const userData = userSnap.docs[0].data();
-        assignedClassIds = userData.assignedClasses || [];
+      if (myTeacher) {
+        const rawAssigned = myTeacher.assignedClasses || [];
+        assignedClassIds = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
       }
 
-      if (assignedClassIds.length > 0) {
-        const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
-        const fetchedClasses = snap.docs
-          .map(d => ({ id: d.id, ...d.data() }))
-          .filter(c => assignedClassIds.includes(c.id));
-        setClasses(fetchedClasses);
-      } else {
-        // Fallback for legacy data/direct assignment
-        const q = query(collection(db, 'classes'), where('teacherId', '==', user.id));
-        const snap = await getDocs(q);
-        setClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      }
+      const snap = await api.getClasses(currentUser.adminId);
+      const fetchedClasses = snap.filter((c: any) => assignedClassIds.includes(c.id));
+      setClasses(fetchedClasses);
     } catch (e) {
       console.error("Error fetching teacher classes:", e);
     }
@@ -84,14 +66,13 @@ export function AttendanceManager({ user }: { user: any }) {
   const fetchStudents = async (classId: string) => {
     setLoading(true);
     try {
-      const q = query(collection(db, 'users'), where('classId', '==', classId), where('role', '==', 'student'));
-      const snap = await getDocs(q);
-      const studentData = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const allStudents = await api.getUsers('student');
+      const studentData = allStudents.filter((s: any) => s.classId === classId);
       setStudents(studentData);
       
       // Initialize records
       const initial: any = {};
-      studentData.forEach(s => {
+      studentData.forEach((s: any) => {
         initial[s.id] = { status: 'present', note: '' };
       });
       setRecords(initial);
@@ -121,8 +102,9 @@ export function AttendanceManager({ user }: { user: any }) {
     setSubmitting(true);
     
     try {
-        const tId = auth.currentUser?.uid;
-        const tName = auth.currentUser?.displayName || user?.name || 'Teacher';
+        const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+        const tId = currentUser.id;
+        const tName = currentUser.name || 'Teacher';
 
         if (!tId) {
             throw new Error("لم يتم العثور على جلسة مستخدم نشطة. يرجى إعادة تسجيل الدخول.");
@@ -141,7 +123,7 @@ export function AttendanceManager({ user }: { user: any }) {
             className: classes.find(c => c.id === selectedClass)?.name || 'Unknown Class',
             teacherId: tId,
             teacherName: tName,
-            adminId: user.adminId || '',
+            adminId: user.adminId || currentUser.adminId || '',
             date,
             session,
             absentStudentIds,
@@ -152,17 +134,16 @@ export function AttendanceManager({ user }: { user: any }) {
                 status: data.status,
                 note: data.note || ''
             })),
-            submittedAt: serverTimestamp()
+            submittedAt: new Date().toISOString()
         };
 
-        console.log("Submitting attendance data to Firestore...");
-
-        await addDoc(collection(db, 'attendance'), attendanceData);
+        await api.createAttendance(attendanceData);
         setSuccess(true);
         fetchHistory(); // Refresh history
         setTimeout(() => setSuccess(false), 3000);
     } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, 'attendance');
+        console.error("Error submitting attendance:", error);
+        alert("خطأ في إرسال التقرير");
     } finally {
         setSubmitting(false);
     }

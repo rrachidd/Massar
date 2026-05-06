@@ -16,8 +16,8 @@ interface SidebarProps {
 }
 
 export function Sidebar({ user, currentPage, setCurrentPage, onLogout, isOpen, onClose }: SidebarProps) {
-  const isTeacher = user.role === 'teacher';
-  const isAdmin = user.role === 'admin';
+  const isTeacher = user.role?.toLowerCase() === 'teacher';
+  const isAdmin = user.role?.toLowerCase() === 'admin';
 
   const menuItems = isAdmin ? [
     { id: 'dashboard', label: 'الرئيسية', icon: <LayoutDashboard /> },

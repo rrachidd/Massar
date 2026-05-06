@@ -7,8 +7,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from "@google/genai";
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { collection, addDoc, getDocs, serverTimestamp, query, where, doc, getDoc } from 'firebase/firestore';
+import { api } from '../services/api';
 
 export function AIExamGenerator({ 
   user, 
@@ -53,32 +52,34 @@ export function AIExamGenerator({
   }, []);
 
   const fetchClasses = async () => {
-    if (!user?.adminId) return;
+    if (!user?.id) return;
     try {
-      const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', user.adminId)));
-      let list = snap.docs.map(d => ({ id: d.id, ...d.data() })) as any[];
+      const adminId = user.adminId || user.id;
+      const list = await api.getClasses(adminId);
+      let filtered = list;
       
-      // Filter by teacher's assigned classes if applicable
       if (user.role === 'teacher') {
-        const userDoc = await getDoc(doc(db, 'users', user.id));
-        if (userDoc.exists()) {
-          const assigned = userDoc.data().assignedClasses || [];
-          list = list.filter(c => assigned.includes(c.id));
+        const teachers = await api.getUsers('teacher');
+        const me = teachers.find((t: any) => t.id === user.id);
+        if (me) {
+          const rawAssigned = me.assignedClasses || [];
+          const assigned = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
+          filtered = list.filter((c: any) => assigned.includes(c.id));
         }
       }
       
-      setClasses(list);
+      setClasses(filtered);
     } catch (e) {
       console.warn("Could not fetch classes:", e);
     }
   };
 
   const fetchSettings = async () => {
-    if (!user?.adminId) return;
+    if (!user?.id) return;
     try {
-      const snap = await getDocs(query(collection(db, 'settings'), where('adminId', '==', user.adminId)));
-      if (!snap.empty) {
-        const s = snap.docs[0].data() as any;
+      const adminId = user.adminId || user.id;
+      const s = await api.getSettings(adminId);
+      if (s && Object.keys(s).length > 0) {
         setSettings(s);
         setFormData(prev => ({
           ...prev,
@@ -331,7 +332,6 @@ export function AIExamGenerator({
     }
 
     const isLesson = targetType === 'lesson';
-    const collectionName = isLesson ? 'lessons' : 'exams';
     
     // For lessons, try to extract title from the first topic or description
     const title = isLesson 
@@ -340,25 +340,34 @@ export function AIExamGenerator({
 
     try {
       setLoading(true);
-      await addDoc(collection(db, collectionName), {
+      const payload = {
         title,
         subject: formData.subject,
         teacherId: user.id,
-        adminId: user.adminId || '',
+        adminId: user.adminId || user.id,
         content: generatedExam,
         type: 'ai_generated',
-        createdAt: serverTimestamp(),
+        createdAt: new Date().toISOString(),
         date: new Date().toISOString().split('T')[0],
         classId: formData.classId,
-        status: 'published',
-        ...(isLesson && {
-          level: formData.level,
-          semester: '1'
+        level: formData.level,
+        ...(isLesson ? {} : {
+          description: formData.assessmentType,
+          duration: formData.duration,
+          questions: []
         })
-      });
+      };
+
+      if (isLesson) {
+        await api.createLesson(payload);
+      } else {
+        await api.createExam(payload);
+      }
+      
       alert(`تم إرسال ${isLesson ? 'الدرس' : 'الامتحان'} بنجاح إلى ${formData.classId === 'all' ? 'جميع الطلاب' : classes.find(c => c.id === formData.classId)?.name || 'القسم'}`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, collectionName);
+      console.error(err);
+      alert("خطأ في الإرسال");
     } finally {
       setLoading(false);
     }

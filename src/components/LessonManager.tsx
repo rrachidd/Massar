@@ -2,12 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Edit, Download, BookOpen, Search, Filter, FileUp, File as FileIcon, Sparkles, FileText, Printer, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { AIExamGenerator } from './AIExamGenerator';
-import { db, storage, handleFirestoreError, OperationType } from '../lib/firebase';
-import { 
-  collection, query, where, orderBy, onSnapshot, 
-  getDoc, addDoc, deleteDoc, doc, getDocs, updateDoc, serverTimestamp 
-} from 'firebase/firestore';
-import { ref, uploadBytesResumable, getDownloadURL, uploadBytes, deleteObject } from 'firebase/storage';
+import { api } from '../services/api';
 
 export function LessonManager({ user }: any) {
   const [isAdding, setIsAdding] = useState(false);
@@ -27,55 +22,49 @@ export function LessonManager({ user }: any) {
     fetchTeacherClasses();
   }, [user.id]);
 
-  useEffect(() => {
-    if (!user?.id) return;
-    let q;
-    const adminId = user.adminId;
-    if (user.role === 'admin') {
-      q = query(collection(db, 'lessons'), where('adminId', '==', user.id), orderBy('createdAt', 'desc'));
-    } else if (user.role === 'teacher') {
-      q = query(collection(db, 'lessons'), where('adminId', '==', adminId || ''), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
-    } else {
-      if (!user.classId) {
-        setLoading(false);
-        return;
+  const fetchLessons = async () => {
+    setLoading(true);
+    const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    const adminId = user.adminId || currentUser.adminId || currentUser.id;
+    try {
+      const allLessons = await api.getLessons();
+      let filtered = [];
+      const role = user.role?.toLowerCase();
+      if (role === 'admin') {
+        filtered = allLessons.filter((l: any) => l.adminId === user.id);
+      } else if (role === 'teacher') {
+        filtered = allLessons.filter((l: any) => l.teacherId === user.id);
+      } else {
+        filtered = allLessons.filter((l: any) => l.classId === user.classId);
       }
-      q = query(collection(db, 'lessons'), where('adminId', '==', adminId || ''), where('classId', '==', user.classId), orderBy('createdAt', 'desc'));
-    }
-
-    const unsubscribe = onSnapshot(q, (snap) => {
-      setLessonsList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      setLessonsList(filtered);
+    } catch (e) {
+      console.error(e);
+    } finally {
       setLoading(false);
-    }, (err) => {
-      handleFirestoreError(err, OperationType.GET, 'lessons');
-    });
+    }
+  };
 
-    return () => unsubscribe();
+  useEffect(() => {
+    fetchLessons();
   }, [user.id, user.classId]);
 
   const fetchTeacherClasses = async () => {
     if (!user?.id) return;
     try {
-      // Reload user profile to get latest assignedClasses
-      const userDoc = await getDoc(doc(db, 'users', user.id));
-      if (userDoc.exists()) {
-        const userData = userDoc.data();
-        const currentAssignedClasses = userData.assignedClasses || [];
-        
-        if (currentAssignedClasses.length > 0) {
-          // Optimization: Only fetch classes for this admin
-          const snapClasses = await getDocs(query(
-            collection(db, 'classes'), 
-            where('adminId', '==', user.adminId || '')
-          ));
-          const fetchedClasses = snapClasses.docs
-            .map(d => ({ id: d.id, ...d.data() }))
-            .filter(c => currentAssignedClasses.includes(c.id));
-          setTeacherClasses(fetchedClasses);
-        }
+      const currentUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+      const teacherData = await api.getUsers('teacher');
+      const myTeacher = teacherData.find((t: any) => t.id === user.id);
+
+      if (myTeacher) {
+        const rawAssigned = myTeacher.assignedClasses || [];
+        const currentAssignedClasses = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
+        const allClasses = await api.getClasses(user.adminId || currentUser.adminId);
+        const filtered = allClasses.filter((c: any) => currentAssignedClasses.includes(c.id));
+        setTeacherClasses(filtered);
       }
     } catch (e) {
-      handleFirestoreError(e, OperationType.LIST, 'classes');
+      console.error(e);
     }
   };
 
@@ -168,107 +157,26 @@ export function LessonManager({ user }: any) {
   const handleAddLesson = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    const path = 'lessons';
     try {
-      let fileUrl = f.get('pdfUrl') || '';
-      let fileName = '';
-      let fileType = '';
-
-      if (selectedFile) {
-        if (selectedFile.size > 15 * 1024 * 1024) {
-          if (!confirm("حجم الملف كبير جداً (أكثر من 15 ميجابايت). قد يفشل الرفع أو يستغرق وقتاً طويلاً. هل تريد الاستمرار؟")) {
-            return;
-          }
-        }
-        setUploading(true);
-        setUploadProgress(0);
-        setUploadStatus('جاري التحضير...');
-        
-        try {
-          // Log for debugging
-          console.log("Starting upload for file:", selectedFile.name, "Size:", selectedFile.size);
-          
-          const fileNameSafe = `${Date.now()}_${selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-          const storageRef = ref(storage, `lessons/${fileNameSafe}`);
-          
-          let downloadUrl = '';
-          
-          if (selectedFile.size < 512 * 1024) {
-             // Small file: use direct upload for speed
-             setUploadStatus('جاري الرفع السريع...');
-             const uploadResult = await uploadBytes(storageRef, selectedFile);
-             setUploadStatus('جاري الحصول على الرابط...');
-             downloadUrl = await getDownloadURL(uploadResult.ref);
-          } else {
-             // Large file: use resumable with progress tracking
-             const uploadTask = uploadBytesResumable(storageRef, selectedFile);
-             
-             downloadUrl = await new Promise<string>((resolve, reject) => {
-               const timeout = setTimeout(() => {
-                 uploadTask.cancel();
-                 reject(new Error("انتهت مهلة الرفع. يرجى التأكد من جودة الاتصال بالإنترنت."));
-               }, 600000); // 10 minutes for very large files
-
-               uploadTask.on('state_changed', 
-                 (snapshot) => {
-                   const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                   setUploadProgress(Math.round(progress));
-                   setUploadStatus(`جاري الرفع: ${Math.round(progress)}%`);
-                 }, 
-                 (error) => {
-                   clearTimeout(timeout);
-                   console.error("Storage upload error details:", error.code, error.message);
-                   if (error.code === 'storage/unauthorized') {
-                     reject(new Error("لا تملك صلاحية رفع الملفات. يرجى مراجعة إعدادات Firebase Storage rules."));
-                   } else if (error.code === 'storage/canceled') {
-                     reject(new Error("تم إلغاء الرفع. قد يكون ذلك بسبب بطء الاتصال أو انتهاء المهلة."));
-                   } else {
-                     reject(error);
-                   }
-                 }, 
-                 async () => {
-                   clearTimeout(timeout);
-                   setUploadStatus('جاري المعالجة النهائية...');
-                   try {
-                     const url = await getDownloadURL(uploadTask.snapshot.ref);
-                     console.log("Upload complete, URL:", url);
-                     resolve(url);
-                   } catch (urlErr) {
-                     reject(urlErr);
-                   }
-                 }
-               );
-             });
-          }
-
-          fileUrl = downloadUrl;
-          fileName = selectedFile.name;
-          fileType = selectedFile.type;
-        } catch (uploadErr: any) {
-          console.error("Critical upload error:", uploadErr);
-          alert(`فشل رفع الملف: ${uploadErr.message || 'حدث خطأ غير معروف'}`);
-          setUploading(false);
-          return; // Stop the process
-        }
-      }
-
-      await addDoc(collection(db, path), {
+      setUploading(true);
+      await api.createLesson({
         title: f.get('title'),
         description: f.get('description'),
         subject: f.get('subject'),
         classId: f.get('classId'),
         teacherId: user.id,
         adminId: user.adminId || '',
-        createdAt: serverTimestamp(),
-        fileUrl,
-        fileName,
-        fileType
+        createdAt: new Date().toISOString(),
+        fileUrl: f.get('pdfUrl') || '',
+        fileName: '',
+        fileType: ''
       });
       setIsAdding(false);
       setSelectedFile(null);
-      setUploadProgress(0);
+      fetchLessons();
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      console.error("Error adding lesson:", err);
+      alert("خطأ في إضافة الدرس");
     } finally {
       setUploading(false);
     }
@@ -279,39 +187,13 @@ export function LessonManager({ user }: any) {
 
   const handleDeleteLesson = async (lesson: any) => {
     if (!lesson?.id || deletingId) return;
-    
-    const path = `lessons/${lesson.id}`;
     try {
       setDeletingId(lesson.id);
-      console.log("Starting deletion sequence for lesson:", lesson.id);
-      
-      // 1. Storage Cleanup First (optional catch)
-      if (lesson.fileUrl && lesson.fileUrl.includes('firebasestorage.googleapis.com')) {
-        try {
-          const decodedUrl = decodeURIComponent(lesson.fileUrl);
-          const fileNameWithParams = decodedUrl.split('/o/')[1];
-          const fileName = fileNameWithParams ? fileNameWithParams.split('?')[0] : null;
-          
-          if (fileName) {
-            const fileRef = ref(storage, fileName);
-            await deleteObject(fileRef).catch(serr => {
-              console.warn("Storage deletion ignored (might not exist):", serr.message);
-            });
-          }
-        } catch (storageErr) {
-          console.warn("Could not parse storage URL for deletion:", storageErr);
-        }
-      }
-      
-      // 2. Firestore Document Removal
-      await deleteDoc(doc(db, 'lessons', lesson.id));
-      console.log("Lesson document successfully removed from Firestore.");
+      await api.deleteLesson(lesson.id);
       setShowConfirmDelete(null);
-      
+      fetchLessons();
     } catch (err: any) {
-      console.error("Critical Deletion Failure:", err);
-      alert(`عذراً، فشل حذف الدرس: ${err.message || 'خطأ في النظام'}`);
-      handleFirestoreError(err, OperationType.DELETE, path);
+      alert("خطأ في الحذف");
     } finally {
       setDeletingId(null);
     }
@@ -329,8 +211,6 @@ export function LessonManager({ user }: any) {
     if (!editingLesson) return;
     
     const f = new FormData(e.currentTarget);
-    const path = `lessons/${editingLesson.id}`;
-    
     try {
       setUploading(true);
       const updates: any = {
@@ -341,54 +221,20 @@ export function LessonManager({ user }: any) {
         updatedAt: new Date().toISOString()
       };
 
-      // Check if a new external URL was provided
       const pdfUrl = f.get('pdfUrl');
       if (pdfUrl) {
-        updates.pdfUrl = pdfUrl;
         updates.fileUrl = pdfUrl;
       }
 
-      // If a new file was selected, we would need to upload it.
-      // For simplicity in this edit, we'll focus on metadata and external URLs.
-      // If the user wants to change the file, they can re-upload or provide a URL.
-      if (selectedFile) {
-        setUploadStatus('جاري التحضير لرفع الملف الجديد...');
-        const fileNameSafe = `${Date.now()}_${selectedFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-        const storageRef = ref(storage, `lessons/${fileNameSafe}`);
-        
-        let downloadUrl = '';
-        if (selectedFile.size < 512 * 1024) {
-           const uploadResult = await uploadBytes(storageRef, selectedFile);
-           downloadUrl = await getDownloadURL(uploadResult.ref);
-        } else {
-           const uploadTask = uploadBytesResumable(storageRef, selectedFile);
-           downloadUrl = await new Promise<string>((resolve, reject) => {
-             uploadTask.on('state_changed', 
-               (snapshot) => {
-                 const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100;
-                 setUploadProgress(Math.round(progress));
-                 setUploadStatus(`جاري الرفع: ${Math.round(progress)}%`);
-               }, 
-               (error) => reject(error), 
-               async () => {
-                 const url = await getDownloadURL(uploadTask.snapshot.ref);
-                 resolve(url);
-               }
-             );
-           });
-        }
-        updates.fileUrl = downloadUrl;
-        updates.fileName = selectedFile.name;
-        updates.fileType = selectedFile.type;
-      }
-
-      await updateDoc(doc(db, 'lessons', editingLesson.id), updates);
+      await api.updateLesson(editingLesson.id, updates);
       
       setIsEditing(false);
       setEditingLesson(null);
       setSelectedFile(null);
+      fetchLessons();
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      console.error("Error updating lesson:", err);
+      alert("خطأ في تحديث الدرس");
     } finally {
       setUploading(false);
     }
@@ -406,7 +252,7 @@ export function LessonManager({ user }: any) {
             <p className="text-sm text-slate-500">مجموع الدروس المتاحة: {lessonsList.length}</p>
           </div>
         </div>
-        {user.role !== 'student' && (
+        {user.role?.toLowerCase() !== 'student' && (
           <div className="flex items-center gap-2">
             <button 
               onClick={() => { setInitialStudioMode('infographic'); setShowAIGenerator(true); }}
@@ -477,7 +323,7 @@ export function LessonManager({ user }: any) {
                             <Download size={16} />
                           </a>
                         )}
-                        {user.role !== 'student' && (
+                        {user.role?.toLowerCase() !== 'student' && (
                           <>
                             <button 
                               type="button"

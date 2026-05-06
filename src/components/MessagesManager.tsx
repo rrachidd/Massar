@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Send, MessageSquare, Search, Paperclip, Smile, Filter, Users, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { collection, query, where, getDocs, orderBy, onSnapshot, addDoc, serverTimestamp, deleteDoc, doc } from 'firebase/firestore';
+import { api } from '../services/api';
 
 export function MessagesManager({ user }: any) {
   const [selectedUser, setSelectedUser] = useState<any>(null);
@@ -21,159 +20,142 @@ export function MessagesManager({ user }: any) {
     const fetchClasses = async () => {
       if (!user?.id) return;
       try {
-        if (user.role === 'admin') {
-          const uId = user.uid || user.id;
-          if (!uId) return;
-          const snap = await getDocs(query(collection(db, 'classes'), where('adminId', '==', uId)));
-          setTeacherClasses(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        } else if (user.role === 'teacher') {
-          const email = user.email;
-          if (!email) return;
-          const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', email)));
-          if (!userSnap.empty) {
-            const userData = userSnap.docs[0].data();
-            const currentAssignedClasses = userData.assignedClasses || [];
-            const adminId = user.adminId;
-            
-            if (currentAssignedClasses.length > 0 && adminId) {
-              const snapClasses = await getDocs(query(collection(db, 'classes'), where('adminId', '==', adminId)));
-              const fetchedClasses = snapClasses.docs
-                .map(d => ({ id: d.id, ...d.data() }))
-                .filter(c => currentAssignedClasses.includes(c.id));
-              setTeacherClasses(fetchedClasses);
+        const role = user.role?.toLowerCase();
+        if (role === 'admin') {
+          const classes = await api.getClasses(user.id);
+          setTeacherClasses(classes);
+        } else if (role === 'teacher') {
+          const teachers = await api.getUsers('teacher');
+          const me = teachers.find((t: any) => t.id === user.id);
+          if (me) {
+            const rawAssigned = me.assignedClasses || [];
+            const currentAssignedClasses = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
+            if (currentAssignedClasses.length > 0) {
+              const allClasses = await api.getClasses(user.adminId);
+              setTeacherClasses(allClasses.filter((c: any) => currentAssignedClasses.includes(c.id)));
             }
           }
         }
       } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, 'classes');
+        console.error(err);
       }
     };
     fetchClasses();
   }, [user.id, user.role]);
 
-  // Fetch Contacts (Students)
+  // Fetch Contacts
   useEffect(() => {
-    const fetchStudents = async () => {
+    const fetchContacts = async () => {
       if (!user?.id) return;
       setLoading(true);
       try {
-        let q;
-        const adminId = user.adminId;
-        if (user.role === 'teacher') {
+        let results = [];
+        const role = user.role?.toLowerCase();
+        if (role === 'teacher') {
+          const students = await api.getUsers('student');
           const assignedIds = teacherClasses.map(c => c.id);
           if (assignedIds.length > 0) {
-             const filterIds = classFilter === 'all' ? assignedIds : [classFilter];
-             // Firestore 'in' limit is 10, but teachers usually have < 10 classes. 
-             // If more, we'd need to chunk.
-             q = query(collection(db, 'users'), where('adminId', '==', adminId), where('role', '==', 'student'), where('classId', 'in', filterIds.slice(0, 10)));
-          } else {
-             setContacts([]);
-             setLoading(false);
-             return;
+            const filterIds = classFilter === 'all' ? assignedIds : [classFilter];
+            results = students.filter((s: any) => filterIds.includes(s.classId));
           }
-        } else if (user.role === 'admin') {
-          const uId = user.uid || user.id;
-          if (!uId) {
-            setLoading(false);
-            return;
-          }
-          q = query(collection(db, 'users'), where('adminId', '==', uId), where('role', '==', 'student'));
+        } else if (role === 'admin') {
+          results = await api.getUsers('student');
         } else {
-          // Students see their teachers
-          if (!adminId || !user.classId) {
-            setLoading(false);
-            return;
-          }
-          q = query(collection(db, 'users'), where('adminId', '==', adminId), where('role', '==', 'teacher'), where('assignedClasses', 'array-contains', user.classId));
+          // Student sees teachers
+          const teachers = await api.getUsers('teacher');
+          results = teachers.filter((t: any) => {
+            const assigned = Array.isArray(t.assignedClasses) ? t.assignedClasses : (typeof t.assignedClasses === 'string' ? JSON.parse(t.assignedClasses || '[]') : []);
+            return assigned.includes(user.classId);
+          });
         }
-
-        if (q) {
-          const snap = await getDocs(q);
-          setContacts(snap.docs.map(d => ({ id: d.id, ...d.data() as any })));
-        }
+        setContacts(results);
       } catch (err) {
         console.error(err);
       } finally {
         setLoading(false);
       }
     };
-    fetchStudents();
+    fetchContacts();
   }, [user.id, user.role, teacherClasses, classFilter]);
 
   // Fetch Messages for selected chat
   useEffect(() => {
-    const aId = user.adminId;
-    if (!selectedUser || !user?.id || !aId) {
+    if (!selectedUser || !user?.id) {
        setChatMessages([]);
        return;
     }
 
-    const q = query(
-      collection(db, 'messages'),
-      where('adminId', '==', aId),
-      where('chatId', 'in', [`${user.id}_${selectedUser.id}`, `${selectedUser.id}_${user.id}`]),
-      orderBy('createdAt', 'asc')
-    );
+    const fetchMsgs = async () => {
+      try {
+        const msgs = await api.getMessages(user.id);
+        const filtered = msgs.filter((m: any) => 
+          (m.senderId === user.id && m.receiverId === selectedUser.id) ||
+          (m.senderId === selectedUser.id && m.receiverId === user.id)
+        );
+        setChatMessages(filtered);
+      } catch (err) {
+        console.error(err);
+      }
+    };
 
-    const unsubscribe = onSnapshot(q, (snap) => {
-      setChatMessages(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => {
-      handleFirestoreError(err, OperationType.GET, 'messages');
-    });
-
-    return () => unsubscribe();
+    fetchMsgs();
+    const interval = setInterval(fetchMsgs, 5000); // Polling as fallback for no real-time
+    return () => clearInterval(interval);
   }, [user.id, selectedUser?.id]);
 
-  const deleteMessage = async (msgId: string) => {
+  const deleteMsg = async (msgId: string) => {
     if (!confirm('هل تريد حذف هذه الرسالة؟')) return;
     try {
-      await deleteDoc(doc(db, 'messages', msgId));
+      await api.deleteMessage(msgId);
+      setChatMessages(prev => prev.filter(m => m.id !== msgId));
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `messages/${msgId}`);
+      alert("خطأ في الحذف");
     }
   };
+
+  const deleteMessage = deleteMsg;
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMessage.trim() || !user?.id) return;
     if (!isMultiSelect && !selectedUser) return;
-    if (isMultiSelect && selectedUserIds.size === 0) return;
 
     try {
       if (isMultiSelect) {
-        // Broadcast mode
         const recipients = Array.from(selectedUserIds);
         for (const recipientId of recipients) {
-          await addDoc(collection(db, 'messages'), {
+          await api.createMessage({
             senderId: user.id,
             senderName: user.name,
             receiverId: recipientId,
             chatId: `${user.id}_${recipientId}`,
-            adminId: user.adminId || '',
-            content: newMessage,
-            createdAt: serverTimestamp(),
-            read: false
+            adminId: user.adminId || user.id,
+            content: newMessage
           });
         }
         alert(`تم إرسال الرسالة إلى ${recipients.length} مستلم`);
         setSelectedUserIds(new Set());
         setIsMultiSelect(false);
       } else {
-        // Individual mode
-        await addDoc(collection(db, 'messages'), {
+        await api.createMessage({
           senderId: user.id,
           senderName: user.name,
           receiverId: selectedUser.id,
           chatId: `${user.id}_${selectedUser.id}`,
-          adminId: user.adminId || '',
-          content: newMessage,
-          createdAt: serverTimestamp(),
-          read: false
+          adminId: user.adminId || user.id,
+          content: newMessage
         });
       }
       setNewMessage('');
+      // Trigger refresh
+      const msgs = await api.getMessages(user.id);
+      const filtered = msgs.filter((m: any) => 
+        (m.senderId === user.id && m.receiverId === selectedUser?.id) ||
+        (m.senderId === selectedUser?.id && m.receiverId === user.id)
+      );
+      setChatMessages(filtered);
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'messages');
+      alert("خطأ في الإرسال");
     }
   };
 
@@ -199,7 +181,7 @@ export function MessagesManager({ user }: any) {
         <div className="p-6 border-b border-slate-100 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-bold text-slate-800">الرسائل</h2>
-            {user.role !== 'student' && (
+            {user.role?.toLowerCase() !== 'student' && (
               <button 
                 onClick={() => {
                   setIsMultiSelect(!isMultiSelect);
@@ -225,7 +207,7 @@ export function MessagesManager({ user }: any) {
             />
           </div>
 
-          {user.role === 'teacher' && (
+          {user.role?.toLowerCase() === 'teacher' && (
             <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl">
                <Filter size={14} className="text-slate-400" />
                <select 
@@ -248,7 +230,7 @@ export function MessagesManager({ user }: any) {
           ) : filteredContacts.map((contact) => (
             <div key={contact.id} className="relative group border-b border-slate-50 last:border-0">
               <div className="flex items-center px-4 hover:bg-slate-50 transition-colors">
-                {user.role !== 'student' && (
+                {user.role?.toLowerCase() !== 'student' && (
                   <div 
                     onClick={(e) => {
                       e.stopPropagation();
@@ -284,7 +266,7 @@ export function MessagesManager({ user }: any) {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
                       <h4 className="font-bold text-slate-900 text-sm">{contact.name}</h4>
-                      <span className="text-[10px] text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded-md">{contact.role === 'student' ? contact.className || 'تلميذ' : 'أستاذ'}</span>
+                      <span className="text-[10px] text-slate-400 bg-slate-50 px-1.5 py-0.5 rounded-md">{contact.role?.toLowerCase() === 'student' ? contact.className || 'تلميذ' : 'أستاذ'}</span>
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-0.5">{contact.massarId || contact.email}</p>
                   </div>
@@ -379,7 +361,7 @@ export function MessagesManager({ user }: any) {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900">{selectedUser.name}</h3>
-                  <p className="text-[10px] text-emerald-500 font-bold">{selectedUser.role === 'student' ? `تلميذ - ${selectedUser.className || ''}` : `أستاذ - ${selectedUser.subject || ''}`}</p>
+                  <p className="text-[10px] text-emerald-500 font-bold">{selectedUser.role?.toLowerCase() === 'student' ? `تلميذ - ${selectedUser.className || ''}` : `أستاذ - ${selectedUser.subject || ''}`}</p>
                 </div>
               </div>
               {selectedUser.phone && (
@@ -409,10 +391,10 @@ export function MessagesManager({ user }: any) {
                       <div className="flex items-center justify-between mt-2 gap-4">
                         {msg.createdAt && (
                           <p className="text-[10px] opacity-60">
-                            {new Date(msg.createdAt.seconds * 1000).toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' })}
+                            {new Date(msg.createdAt).toLocaleTimeString('ar-MA', { hour: '2-digit', minute: '2-digit' })}
                           </p>
                         )}
-                        {(msg.senderId === user.id || msg.receiverId === user.id || user.role === 'admin') && (
+                        {(msg.senderId === user.id || msg.receiverId === user.id || user.role?.toLowerCase() === 'admin') && (
                           <button 
                             onClick={() => deleteMessage(msg.id)}
                             className="opacity-0 group-hover:opacity-100 transition-opacity p-1 hover:text-red-500 text-white/40"

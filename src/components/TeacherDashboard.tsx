@@ -5,8 +5,7 @@ import {
   Settings, User, School, BarChart3, Sparkles
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { db } from '../lib/firebase';
-import { collection, query, where, getDocs, orderBy, doc, getDoc } from 'firebase/firestore';
+import { api } from '../services/api';
 
 export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (page: string) => void, user: any }) {
   const [studentCount, setStudentCount] = useState(0);
@@ -17,103 +16,75 @@ export function TeacherDashboard({ setCurrentPage, user }: { setCurrentPage: (pa
   const [myMessages, setMyMessages] = useState<any[]>([]);
   const [studentStats, setStudentStats] = useState({ online: 0, answered: 0, unanswered: 0 });
   const [onlineStudents, setOnlineStudents] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     const fetchData = async () => {
-      if (!user?.email || !user?.id) return;
+      if (!user?.id) return;
       try {
-        // Profile and Classes
-        const userDoc = await getDoc(doc(db, 'users', user.id));
-        let currentAssignedClasses: string[] = [];
-        if (userDoc.exists()) {
-          const userData = userDoc.data();
-          setProfile(userData);
-          currentAssignedClasses = userData.assignedClasses || [];
-        }
-
-        let fetchedClasses: any[] = [];
-        if (currentAssignedClasses.length > 0) {
-          const qClasses = query(collection(db, 'classes'));
-          const snapClasses = await getDocs(qClasses);
-          fetchedClasses = snapClasses.docs
-            .map(d => ({ id: d.id, ...d.data() }))
-            .filter(c => currentAssignedClasses.includes(c.id));
-        }
-        
-        setMyClassList(fetchedClasses);
-        const myClassIds = fetchedClasses.map(c => c.id);
-
-        let sCount = 0;
-        let onlineCount = 0;
-        let studentsList: any[] = [];
-        let curOnline: any[] = [];
-        if (myClassIds.length > 0) {
-          const qStudents = query(collection(db, 'users'), where('role', '==', 'student'), where('classId', 'in', myClassIds.slice(0, 30)));
-          const snapStudents = await getDocs(qStudents);
-          sCount = snapStudents.size;
-          setStudentCount(sCount);
-          studentsList = snapStudents.docs.map(d => ({ id: d.id, ...d.data() }));
+        setLoading(true);
+        // Profile
+        const teacherData = await api.getUsers('teacher');
+        const myTeacher = teacherData.find((t: any) => t.id === user.id);
+        if (myTeacher) {
+          setProfile(myTeacher);
+          const rawAssigned = myTeacher.assignedClasses || [];
+          const currentAssignedClasses = Array.isArray(rawAssigned) ? rawAssigned : (typeof rawAssigned === 'string' ? JSON.parse(rawAssigned || '[]') : []);
           
-          // Online check (last 10 minutes)
+          const allClasses = await api.getClasses();
+          const fetchedClasses = allClasses.filter((c: any) => currentAssignedClasses.includes(c.id));
+          setMyClassList(fetchedClasses);
+          const myClassIds = fetchedClasses.map((c: any) => c.id);
+
+          // Students logic
+          const allStudents = await api.getUsers('student');
+          const myStudents = allStudents.filter((s: any) => myClassIds.includes(s.classId));
+          setStudentCount(myStudents.length);
+          
+          // Online check
           const now = new Date().getTime();
-          curOnline = studentsList.filter(s => {
+          const curOnline = myStudents.filter((s: any) => {
             if (!s.lastActive) return false;
-            const lastActive = new Date(s.lastActive).getTime();
-            return (now - lastActive) < 600000; // 10 minutes
+            return (now - new Date(s.lastActive).getTime()) < 600000;
           });
-          onlineCount = curOnline.length;
           setOnlineStudents(curOnline);
+
+          // Activity & Stats
+          const lessons = await api.getLessons();
+          const teacherLessons = lessons.filter((l: any) => l.teacherId === user.id);
+
+          const exams = await api.getExams();
+          const teacherExams = exams.filter((e: any) => e.teacherId === user.id);
+
+          const messages = await api.getMessages(user.id);
+          setMyMessages(messages);
+
+          const activity = [...teacherLessons, ...teacherExams]
+            .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            .slice(0, 3);
+          setRecentActivity(activity);
+
+          setStats([
+            { label: 'إجمالي الدروس', value: teacherLessons.length, icon: <BookOpen />, color: 'text-indigo-600', bg: 'bg-indigo-50' },
+            { label: 'إجمالي الامتحانات', value: teacherExams.length, icon: <FileText />, color: 'text-emerald-600', bg: 'bg-emerald-50' },
+            { label: 'الطلاب المتصلين', value: curOnline.length, icon: <Users />, color: 'text-blue-600', bg: 'bg-blue-50', badge: 'نشط الآن' },
+            { label: 'إجابات الطلاب', value: 0, icon: <LayoutDashboard />, color: 'text-orange-600', bg: 'bg-orange-50' }, // results need extra table in SQL later
+          ]);
+
+          setStudentStats({
+            online: curOnline.length,
+            answered: 0, // Placeholder
+            unanswered: myStudents.length
+          });
         }
-
-        // Stats and Recent Activity
-        const qLessons = query(collection(db, 'lessons'), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
-        const qExams = query(collection(db, 'exams'), where('teacherId', '==', user.id), orderBy('createdAt', 'desc'));
-        const qMessages = query(collection(db, 'messages'), where('receiverId', '==', user.id), orderBy('createdAt', 'desc'));
-        const qResults = query(collection(db, 'quiz_results'), where('teacherId', '==', user.id));
-        
-        const [snapLessons, snapExams, snapMessages, snapResults] = await Promise.all([
-          getDocs(qLessons), 
-          getDocs(qExams),
-          getDocs(qMessages),
-          getDocs(qResults)
-        ]);
-        
-        const lessons = snapLessons.docs.map(d => ({ id: d.id, type: 'lesson', ...d.data() }));
-        const exams = snapExams.docs.map(d => ({ id: d.id, type: 'exam', ...d.data() }));
-        const messages = snapMessages.docs.map(d => ({ id: d.id, ...d.data() }));
-        const results = snapResults.docs.map(d => d.data());
-        
-        setMyMessages(messages);
-
-        const activity = [...lessons, ...exams]
-          .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-          .slice(0, 3);
-          
-        setRecentActivity(activity);
-
-        // Quiz participation
-        const finishedStudentIds = new Set(results.map(r => r.studentId));
-        const answeredCount = Array.from(finishedStudentIds).length;
-
-        setStudentStats({
-          online: onlineCount,
-          answered: answeredCount,
-          unanswered: Math.max(0, sCount - answeredCount)
-        });
-
-        setStats([
-          { label: 'إجمالي الدروس', value: lessons.length, icon: <BookOpen />, color: 'text-indigo-600', bg: 'bg-indigo-50' },
-          { label: 'إجمالي الامتحانات', value: exams.length, icon: <FileText />, color: 'text-emerald-600', bg: 'bg-emerald-50' },
-          { label: 'الطلاب المتصلين', value: onlineCount, icon: <Users />, color: 'text-blue-600', bg: 'bg-blue-50', badge: 'نشط الآن' },
-          { label: 'إجابات الطلاب', value: results.length, icon: <LayoutDashboard />, color: 'text-orange-600', bg: 'bg-orange-50' },
-        ]);
-
       } catch (e) {
-        console.error(e);
+        console.error("Teacher fetching error:", e);
+      } finally {
+        setLoading(false);
       }
     };
     fetchData();
-  }, [user.id, user.email]);
+  }, [user.id]);
 
 
   return (
